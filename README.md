@@ -36,6 +36,29 @@ uv実行前に設定を読み、継承されたHF/uvパスより優先します�
 モデルの取得手順と検証結果は [初期検証記録](doc/setup-validation-20261207.md)、
 研究方針は [引き継ぎ書](doc/handoff-20261207.md) を参照してください。
 
+## 訓練の停止・再開とTensorBoard
+
+訓練本体に組み込む共通部品 `TrainingRun` を実装しています。
+Qwen4訓練CLI自体はまだ未実装ですが、CPUの小規模学習で保存・再開を検証済みです。
+
+```bash
+just save-and-exit             # 実行中のrunが1つなら自動選択
+just save-and-exit RUN_NAME    # 複数runがある場合に対象を指定
+just tensorboard              # http://127.0.0.1:6006
+just tensorboard 6007          # ポート変更
+```
+
+停止コマンドは要求を送信し、対応した訓練ループがoptimizer step境界でcheckpointを保存して終了します。
+コマンドの成功は保存完了の通知ではありません。実行中のrunがなければエラーになり、
+次の訓練を誤って停止させる要求は作りません。
+再開APIは `TrainingRun(..., resume="latest")`。訓練CLI実装時には
+`--run-name NAME --resume latest` へ接続します。
+
+TensorBoardログは `logs/RUN_NAME/tensorboard/`、checkpointは `checkpoints/RUN_NAME/`。
+どちらもDATA_DIR以下です。再開後も同じrun・通算stepで記録し、最新checkpointより後の
+未保存stepのイベントは表示から除外します。Remote SSHではVS Codeのポート転送で6006を開きます。
+主要指標のタグと訓練ループへの接続方法は [訓練共通機能](doc/training-runtime-20261207.md) を参照してください。
+
 ## 出典と範囲
 
 LogKVコアは [UPSTREAM.json](UPSTREAM.json) に記録した参照元の無改変コピーです。

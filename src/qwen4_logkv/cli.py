@@ -10,9 +10,29 @@ from .settings import load_settings
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=["prepare-storage", "doctor", "download-metadata"])
+    parser.add_argument("command", choices=["prepare-storage", "doctor", "download-metadata",
+                                           "request-stop", "tensorboard"])
+    parser.add_argument("--run-name", default="")
+    parser.add_argument("--port", type=int, default=6006)
     args = parser.parse_args()
     settings = load_settings()
+    if args.command == "request-stop":
+        from .training_runtime import request_stop
+        try:
+            name = request_stop(settings, args.run_name or None)
+        except ValueError as e:
+            parser.error(str(e))
+        print(f"save_and_exit requested for {name}; waiting for trainer to save at a step boundary.")
+        return
+    if args.command == "tensorboard":
+        import subprocess
+        if not 1 <= args.port <= 65535:
+            parser.error("port must be between 1 and 65535")
+        settings.prepare_storage()
+        raise SystemExit(subprocess.call([
+            sys.executable, "-m", "tensorboard.main", "--logdir", str(settings.paths['LOG_DIR']),
+            "--host", "127.0.0.1", "--port", str(args.port),
+        ]))
     if args.command == "download-metadata":
         from .model_metadata import download_metadata
         print(download_metadata(settings))

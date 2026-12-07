@@ -40,6 +40,11 @@
   The old llm-jp six-GPU/eight-hour exception does not apply here. Check live GPU use first.
 - Future training CLI: run-name/resume latest, save_and_exit, latest two checkpoints configurable,
   one total epoch and no wall-time limit by default. Preserve atomic saves and concurrency checks.
+- Use training_runtime.TrainingRun for checkpoint/control/TensorBoard integration; see
+  doc/training-runtime-20261207.md. User requires `just save-and-exit` and TensorBoard metrics.
+  A stop request must produce a resumable save at an optimizer-step boundary, flush events,
+  and exit without final evaluation. Distributed state collection/synchronization is still to implement.
+  Resume must restore optimizer/scheduler/data/RNG and continue global steps in the same log directory.
 - Future LogKV chat: session-isolated persistent state, append only new input, per-turn output cap,
   reset/expiry/atomic commit, and no fixed input/history token cap. Native-model baseline limits
   remain separate. Validate reasoning-history boundaries using Qwen4's own format.

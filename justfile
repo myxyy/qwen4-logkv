@@ -1,4 +1,5 @@
 set shell := ["bash", "-eu", "-o", "pipefail", "-c"]
+set positional-arguments
 
 setup:
     ./scripts/uv.sh sync --locked
@@ -15,3 +16,10 @@ test:
 
 validate-metadata:
     HF_HUB_OFFLINE=1 CUDA_VISIBLE_DEVICES='' ./scripts/uv.sh run --locked python scripts/validate_metadata.py
+
+# No name selects the sole active run; multiple active runs require a name.
+save-and-exit run_name='':
+    ./scripts/uv.sh run --locked qwen4-logkv request-stop --run-name "$1"
+
+tensorboard port='6006':
+    ./scripts/uv.sh run --locked qwen4-logkv tensorboard --port "$1"

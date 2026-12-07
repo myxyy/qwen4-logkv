@@ -12,6 +12,7 @@ dependencies = [
     "tiktoken>=0.12,<1",
     "xgrammar==0.2.9",
     "pillow>=12,<13",
+    "tensorboard==2.22.0",
 ]
 
 [project.scripts]
