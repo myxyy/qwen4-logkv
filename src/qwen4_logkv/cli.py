@@ -56,7 +56,8 @@ def main() -> None:
         "model_id": settings.model_id, "model_revision": settings.model_revision,
         "model_path": str(settings.model_path),
         "model_config_downloaded": (settings.model_path / "config.json").is_file(),
-        "conversion_implemented": False,
+        "conversion_implemented": "isolated QSA adapter and stage-1 attention distillation",
+        "full_model_conversion_implemented": False,
     }
     print(json.dumps(result, indent=2))
     if not result["qwen4_config_registered"] or result["missing_directories"]:

@@ -1,8 +1,8 @@
 # qwen4-logkv
 
 Qwen4-35B-A3BのQwen Sparse AttentionをLogKVへ変換する研究用リポジトリ。
-現在は独立環境・参照コア・検証の初期セットアップ段階です。
-Qwen4アダプター、蒸留、推論サーバは未実装です。
+現在はQSA単層のLogKVアダプター、教師特徴抽出、Attention出力蒸留を実装しています。
+全モデルの変換・自己routingでの調整・推論サーバ・長期品質評価は次の段階です。
 
 ## セットアップ
 
@@ -38,8 +38,21 @@ uv実行前に設定を読み、継承されたHF/uvパスより優先します�
 
 ## 訓練の停止・再開とTensorBoard
 
-訓練本体に組み込む共通部品 `TrainingRun` を実装しています。
-Qwen4訓練CLI自体はまだ未実装ですが、CPUの小規模学習で保存・再開を検証済みです。
+単層のQ/K/V/Oをフルパラメータ更新する訓練CLIへ `TrainingRun` を接続しています。
+FFN・routerは更新しません。既定は通算1 epoch、時間制限なし。
+重み取得、データ形式、教師cache作成、学習条件と制限は
+[段階1の蒸留手順](doc/stage1-distillation-20261207.md) を参照してください。
+
+```bash
+just weights  # 固定revisionの重み取得と全shardのSHA-256検証
+./scripts/uv.sh run --locked python scripts/cache_teacher_states.py \
+  --input examples/multiturn-smoke.jsonl \
+  --output /mnt/raid0/qwen4-logkv/datasets/qsa3-smoke-20261207 \
+  --layer 3 --device cuda:0 --validation-fraction 0
+./scripts/uv.sh run --locked python scripts/run_distillation.py \
+  --run-name qsa3-smoke-20261207 \
+  --data /mnt/raid0/qwen4-logkv/datasets/qsa3-smoke-20261207 --device cuda:0
+```
 
 ```bash
 just save-and-exit             # 実行中のrunが1つなら自動選択
@@ -51,8 +64,8 @@ just tensorboard 6007          # ポート変更
 停止コマンドは要求を送信し、対応した訓練ループがoptimizer step境界でcheckpointを保存して終了します。
 コマンドの成功は保存完了の通知ではありません。実行中のrunがなければエラーになり、
 次の訓練を誤って停止させる要求は作りません。
-再開APIは `TrainingRun(..., resume="latest")`。訓練CLI実装時には
-`--run-name NAME --resume latest` へ接続します。
+再開は同じコマンドへ `--resume latest` を追加します。
+最新2 checkpointを保持し、`--max-checkpoints N` で変更できます。
 
 TensorBoardログは `logs/RUN_NAME/tensorboard/`、checkpointは `checkpoints/RUN_NAME/`。
 どちらもDATA_DIR以下です。再開後も同じrun・通算stepで記録し、最新checkpointより後の

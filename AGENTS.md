@@ -6,8 +6,10 @@
   research snapshot; current setup status is in README and the validation report.
 - `/home/myxy/llm-jp-logkv` and `/home/myxy/RecursiveCompressor` are read-only references
   unless the user's task includes changes there. Never depend on their working trees at runtime.
-- Qwen4 conversion, training and real-weight quality evaluation are not implemented yet.
-  Initial proposal: retain 30 Gated DeltaNet layers and compare one QSA replacement first.
+- Isolated QSA-to-LogKV projection conversion and stage-1 local attention distillation
+  are implemented; see doc/stage1-distillation-20261207.md. Full-model conversion,
+  student-routing fine-tuning and real-weight language quality evaluation remain pending.
+  Retain 30 Gated DeltaNet layers and compare one QSA replacement first.
   Preserve the four residual streams, norms, gates, MoE, position encoding and official tokenizer
   before investigating additional changes. Architecture proposals are not validated findings.
 
@@ -38,7 +40,7 @@
 - No training campaign is implied by setup checks. Normal continuous experiments use at most
   two GPUs; consult the user before experiments expected to last eight hours or longer.
   The old llm-jp six-GPU/eight-hour exception does not apply here. Check live GPU use first.
-- Future training CLI: run-name/resume latest, save_and_exit, latest two checkpoints configurable,
+- Stage-1 training CLI: run-name/resume latest, save_and_exit, latest two checkpoints configurable,
   one total epoch and no wall-time limit by default. Preserve atomic saves and concurrency checks.
 - Use training_runtime.TrainingRun for checkpoint/control/TensorBoard integration; see
   doc/training-runtime-20261207.md. User requires `just save-and-exit` and TensorBoard metrics.

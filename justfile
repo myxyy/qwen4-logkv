@@ -11,6 +11,9 @@ doctor:
 metadata:
     ./scripts/uv.sh run --locked qwen4-logkv download-metadata
 
+weights:
+    ./scripts/uv.sh run --locked python scripts/download_weights.py
+
 test:
     OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 CUDA_VISIBLE_DEVICES='' ./scripts/uv.sh run --locked pytest -q
 

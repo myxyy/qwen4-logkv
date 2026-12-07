@@ -3,7 +3,8 @@
 ## 現在の実装範囲
 
 `src/qwen4_logkv/training_runtime.py` はモデルに依存しない訓練共通部品。
-Qwen4訓練本体は未実装。既存llm-jpの訓練プロセスを操作するものでもない。
+Qwen4の [段階1 Attention蒸留](stage1-distillation-20261207.md) へ接続済み。
+既存llm-jpの訓練プロセスを操作するものではない。
 単一writerでのCPU学習を検証し、分散・FSDPの状態収集は今後訓練本体に実装する。
 
 ## 操作
@@ -63,7 +64,8 @@ TensorBoard 2.22.0をlockfileに固定。`LOG_DIR/RUN_NAME/tensorboard/` へ保�
 
 分散時はrank 0だけが記録し、lossは有効token数による加重集約を行う。
 無効化している損失や未実装の診断指標は記録しない。
-現在は任意のscalarを書き込む基盤が実装済みで、上表のQwen4固有指標の計算は訓練本体への統合時に行う。
+段階1ではAttention MSE・相対MSE、最適化・進捗・速度・VRAM、validation MSEを記録する。
+KL・CE・router診断は全体調整段階の候補であり、現状の訓練CLIでは未計算。
 
 再開時の横軸は通算optimizer step。checkpointがstep NならN+1から続け、
 `purge_step=N+1` でcheckpoint後に残った未保存イベントだけを表示から除外する。
