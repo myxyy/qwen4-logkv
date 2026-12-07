@@ -37,14 +37,14 @@ def test_full_analysis_and_qwen_identity():
 def test_per_record_effort():
     class Tokenizer:
         def apply_chat_template(self, messages, **kwargs):
-            assert kwargs['reasoning_effort'] == 'medium'
+            assert kwargs['reasoning_effort'] == 'high'
             assert kwargs['preserve_thinking']
             return [1, 2]
     record = {'messages': [{'role': 'user', 'content': 'a'}, {'role': 'assistant', 'content': 'b'}],
-              'reasoning_effort': 'medium'}
-    assert encode_record(record, Tokenizer(), 'high') == [1, 2]
+              'reasoning_effort': 'high'}
+    assert encode_record(record, Tokenizer(), 'low') == [1, 2]
     with pytest.raises(ValueError, match='effort'):
-        encode_record(dict(record, reasoning_effort='bad'), Tokenizer(), 'high')
+        encode_record(dict(record, reasoning_effort='medium'), Tokenizer(), 'high')
 
 
 def test_row_sampling_provenance(tmp_path):
@@ -81,5 +81,6 @@ def test_prepare_balanced_complete_dataset(tmp_path, monkeypatch):
     prepare(settings, args)
     manifest = json.loads((args.output / 'manifest.json').read_text())
     assert manifest['samples'] == 9 and manifest['turns'] == {'1': 9}
+    assert manifest['reasoning_effort_map'] == {'low': 'low', 'medium': 'high', 'high': 'high'}
     assert len(manifest['source_files']) == 9 and len(manifest['buckets']) == 9
     assert not (args.output / 'incomplete.json').exists()

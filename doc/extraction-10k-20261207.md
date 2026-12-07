@@ -18,7 +18,9 @@ RTX 3090 GPU 0×1、BF16、最初のQSA（0始まりlayer 3）、最大4096 toke
 - 完全な全会話・各ターンのanalysisを保持。Qwen換算64〜4096 token、切り詰めなし。
 - tool、非テキスト、未知channel、不完全・非交互の会話は除外。
 - 同じ先頭user本文は全区分を通して重複除外。train/validationもそのhashで固定分割。
-- reasoning effortは各元splitを保持する。元のLLM-jp model identity、日付、
+- Qwen公式の対応値はlow/high/xhigh/offでmediumはないため、入力effortは
+  low→low、medium/high→high。元のsplit/effortはprovenanceに保持する。
+  元のLLM-jp model identity、日付、
   Harmony channel設定はQwenプロンプトへ注入せず、provenanceに保存する。
   テキストのsystem指示は保持する。
 - 1万件には約5%のvalidationを含む。ターン数・token数・実際の配分はmanifestで確認する。
@@ -28,12 +30,12 @@ RTX 3090 GPU 0×1、BF16、最初のQSA（0始まりlayer 3）、最大4096 toke
 ```bash
 ./scripts/uv.sh run --locked python scripts/prepare_sft_conversations.py \
   --source /mnt/raid0/llm-jp-logkv/datasets/llm-jp-4.1-thinking-sft-data/cb4210190af6a0000fd91cb5bb8361ad6d6ade01 \
-  --output /mnt/raid0/qwen4-logkv/datasets/sft-conversations-10k-20261207 \
+  --output /mnt/raid0/qwen4-logkv/datasets/sft-conversations-10k-20261207-v2 \
   --samples 10000 --max-length 4096 --seed 20261207
 
 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 CUDA_VISIBLE_DEVICES=0 \
   ./scripts/uv.sh run --locked python scripts/cache_teacher_states.py \
-  --input /mnt/raid0/qwen4-logkv/datasets/sft-conversations-10k-20261207/conversations.jsonl \
+  --input /mnt/raid0/qwen4-logkv/datasets/sft-conversations-10k-20261207-v2/conversations.jsonl \
   --output /mnt/raid0/qwen4-logkv/datasets/qsa3-sft-10k-4096-20261207 \
   --layer 3 --device cuda:0 --precision bf16 --max-length 4096 --validation-fraction 0.05
 ```
@@ -51,3 +53,5 @@ OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 CUDA_VISIBLE_DEVICES=0 \
 初期見積もりは約4〜6時間だが、実際の系列長とI/Oで変わる。
 計測根拠: `logs/extraction-estimate-20261207/estimate.json`。
 最終的な件数・容量・実行時間はjob状態と各manifestを正とする。
+初回選定はQwenの非対応effort `medium` を検出して中断。特徴抽出はまだ起動しておらず、
+不完全な選定ディレクトリと `prepare.log` を保存したうえで、対応を修正してv2へ再選定する。

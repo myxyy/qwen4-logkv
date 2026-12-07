@@ -15,7 +15,7 @@ from .settings import PROJECT_ROOT
 
 def encode_record(record, tokenizer, reasoning_effort):
     reasoning_effort = record.get('reasoning_effort', reasoning_effort)
-    if reasoning_effort not in ('low', 'medium', 'high'):
+    if reasoning_effort not in ('low', 'high', 'xhigh', 'off'):
         raise ValueError('unsupported reasoning effort')
     if isinstance(record.get('text'), str) and set(record) == {'text'}:
         if not record['text'].strip():
@@ -204,5 +204,5 @@ def main():
     parser.add_argument('--max-length', type=int, default=4096)
     parser.add_argument('--max-samples', type=int)
     parser.add_argument('--validation-fraction', type=float, default=0.05)
-    parser.add_argument('--reasoning-effort', choices=['low', 'medium', 'high'], default='high')
+    parser.add_argument('--reasoning-effort', choices=['low', 'high', 'xhigh', 'off'], default='high')
     build_cache(settings, parser.parse_args())

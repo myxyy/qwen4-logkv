@@ -15,6 +15,7 @@ from .training_runtime import _hash, _json
 REVISION = 'cb4210190af6a0000fd91cb5bb8361ad6d6ade01'
 SUBSETS = ('llmjp_magpie_sft_v1.0', 'logical_math_coding_wizard8x22b', 'llmjp_extraction_wiki_ja_v0.3')
 SPLITS = ('reasoning_low', 'reasoning_medium', 'reasoning_high')
+EFFORT_MAP = {'low': 'low', 'medium': 'high', 'high': 'high'}
 
 
 def convert(messages, effort):
@@ -120,14 +121,16 @@ def prepare(settings, args):
                 if group in seen:
                     rejected['duplicate_first_prompt'] += 1
                     continue
-                record = {'messages': messages, 'reasoning_effort': split.removeprefix('reasoning_'),
+                record = {'messages': messages, 'reasoning_effort': EFFORT_MAP[split.removeprefix('reasoning_')],
                     'group_hash': group, 'provenance': {'subset': subset, 'split': split, 'id': row['ID'],
+                        'source_reasoning_effort': split.removeprefix('reasoning_'),
                         'file': str(path.relative_to(args.source)), 'row': index,
                         'source_system_metadata': metadata}}
-                ids = encode_record(record, tokenizer, record['reasoning_effort'])
             except (ValueError, KeyError, TypeError) as exc:
                 rejected[str(exc)] += 1
                 continue
+            # Template/configuration failures must abort, not silently reject a whole split.
+            ids = encode_record(record, tokenizer, record['reasoning_effort'])
             if not 64 <= len(ids) <= args.max_length:
                 rejected['length'] += 1
                 continue
@@ -152,7 +155,7 @@ def prepare(settings, args):
                 'model_id': settings.model_id, 'model_revision': settings.model_revision,
                 'seed': args.seed, 'samples': len(selected), 'max_length': args.max_length,
                 'sampling': 'balanced nine buckets; uniform candidate rows; filter then accept in shuffled order',
-                'min_length': 64, 'truncate': False, 'preserve_thinking': True,
+                'min_length': 64, 'truncate': False, 'preserve_thinking': True, 'reasoning_effort_map': EFFORT_MAP,
                 'system_metadata_policy': 'do not inject LLM-jp identity/date/channel settings into Qwen template',
                 'source_files': sources, 'buckets': buckets, 'turns': dict(turns),
                 'total_tokens': sum(r['provenance']['qwen_tokens'] for r in selected),
