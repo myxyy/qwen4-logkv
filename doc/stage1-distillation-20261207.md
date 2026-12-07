@@ -27,6 +27,14 @@ just weights
 検証完了後に同ディレクトリへ `weights-manifest-*.json` を書く。
 全ファイルの検証を終えるまで検証済みmanifestを作らない。
 
+今回の取得ジョブはバックグラウンドで実行中。進捗は
+`/mnt/raid0/qwen4-logkv/logs/weights-20261207/download-status.json`、
+通信ログは同ディレクトリの `download.log` と `attention-shards.log`。
+`finalize_download.py` が取得終了を監視し、不足があれば再取得、全shardのSHA照合まで進める。
+最終結果は `finalize.log` とstatusの `phase`（`verified` または `failed`）を確認する。
+この監視処理はGPU学習を自動起動しない。
+段階1 Attention確認に必要なshard 32・33は取得・SHA照合済み。
+
 ## 教師特徴の作成
 
 入力は1行1例のJSONL。`{"text":"..."}` または `{"messages":[...]}`。
@@ -56,7 +64,8 @@ validationはtoken列のhashで固定分割し、同じ会話がtrainとvalidati
 対象QSAへ入る、attn hyper-connection適用後の2048次元入力と、
 sigmoidゲート＋O射影適用後の2048次元出力、およびRoPE cos/sinを保存する。
 
-CUDAでは教師BF16、CPUではFP32。各例はpadding・packingなしの独立系列。
+CUDAでは教師BF16が既定で、`--precision fp32` でも抽出できる。CPUは常にFP32。
+各例はpadding・packingなしの独立系列。
 4096 tokenのBF16最終特徴は概ね33 MiB/例で、100,000例なら約3.2 TiBになる。
 生成中は4-streamの中間特徴も必要なので、token数から空き容量を事前検査する。
 大規模データでは、まず `--max-samples` で必要量・所要時間を測る。
@@ -86,7 +95,8 @@ just tensorboard
 `--num-epochs` も通算値で、完了済み1 epochからさらに学ぶ場合は2以上を指定する。
 学習率は既定1e-5、AdamW（weight decay=0）、一定LR、clip norm=1。
 `--gradient-accumulation` 個の例を1 stepに使い、系列長を考慮して集約する。
-CUDAではBF16 autocast、master weights・optimizer stateはFP32。単一GPUで動く。
+CUDAではBF16 autocast、master weights・optimizer stateはFP32。`--precision fp32` で
+GPUでもFP32計算を選べる。再開時の計算精度は変更不可。単一GPUで動く。
 この段階にはLoRAやDDP/FSDPのオプションはない。
 
 既定lossは `sum((student-teacher)^2) / max(sum(teacher^2), elements*1e-8)`。
@@ -112,18 +122,37 @@ validationがある場合のMSE。KLやrouter overlapは未計算なので記録
 - CPU回帰 **196 passed**。既存の独立FP64参照・streaming・勾配テストも含む。
 - 小規模Qwen4（GDN、QSA、MoE、PLE、4-streamあり）で、層別の教師特徴抽出が
   元の全体forwardのAttention入出力とCPU FP32で完全一致。
+  同じ比較はCUDA BF16でも完全一致（`tiny-teacher-cuda.log`）。
 - Qwenの射影・ゲート・部分RoPEを含むLogKVを、圧縮前は独立FP64 dense参照と比較。
   圧縮後の一括・分割streamingおよび勾配も一致。
   native QSAのsoftmaxはFP32固定なので、その比較だけatol=1e-7、rtol=1e-6。
 - 保存終了→latest再開と連続5 step学習で、最終モデル・AdamW stateが完全一致。
   TensorBoardにstep 1〜5が連続し、最新2 checkpoint保持とcache改変検知も確認。
   端数の勾配蓄積、validation中の停止、定期保存直後の停止も検証済み。
+  小規模モデルのCUDA FP32/BF16でも訓練本体の保存・latest再開が動作
+  （`tiny-trainer-cuda.log`。CUDAでの連続実行とのbit一致を主張するものではない）。
 - RTX 3090×1、実モデルと同じAttention寸法、**ランダム重み・ランダム入力**の4096 token確認:
   3 stepの相対MSEは79.34→78.35→77.36、peak allocated VRAM約2.55 GiB。
   BF16一括／分割の最大絶対差0.00390625（許容atol=0.02、rtol=0.05）。
   実重み・実会話の品質結果ではなく、全モデルの必要VRAMでもない。
   ログ: `/mnt/raid0/qwen4-logkv/logs/stage1-validation-20261207/random-attention-4096.log`。
 
-実重みでの次の確認は `scripts/validate_attention.py --length 4096` と上記の特徴抽出・学習。
-validate_attentionも入力はランダムなので、実会話品質の評価とは区別する。
+### 実重みのAttention単層確認
+
+固定revisionのlayer 3、ランダム入力4096 token、RTX 3090×1。
+ここでも元モデルの言語品質・教師の実際の隠れ状態分布は評価していない。
+
+| 計算精度 | 3 stepの相対MSE | peak allocated VRAM | 一括／分割の比較 |
+|---|---|---|---|
+| FP32 | 2.46415 → 2.44964 → 2.43519 | 約2.61 GiB | atol=1e-5、rtol=1e-4で全要素通過。最大絶対差1.96e-5、相対L2差1.21e-6 |
+| BF16 autocast | 2.46451 → 2.46219 → 2.45556 | 約2.55 GiB | atol=0.02、rtol=0.05を8,388,608要素中39要素が超過。最大絶対差0.0625、相対L2差0.00468 |
+
+BF16の最初のassertion失敗ログも `real-attention-4096.log` として保持。
+閾値を緩めて合格扱いにはせず、診断スクリプトはBF16の超過数を明示して学習確認を続行する。
+FP32では許容差超過をエラーにする。BF16の一致を保証したとは扱わない。
+詳細は同ログディレクトリの `real-attention-4096-fp32.log` と
+`real-attention-4096-bf16-diagnostics.log`。
+
+次は全重みの取得・SHA検証完了後、上記の実会話による教師特徴抽出・学習を確認する。
+`scripts/validate_attention.py --length 4096 --precision fp32` で単層確認を再現できる。
 重みの取得・SHA検証の完了状況はモデルディレクトリのmanifestとdownloadログを確認する。

@@ -56,7 +56,9 @@ def main() -> None:
         "model_id": settings.model_id, "model_revision": settings.model_revision,
         "model_path": str(settings.model_path),
         "model_config_downloaded": (settings.model_path / "config.json").is_file(),
-        "conversion_implemented": "isolated QSA adapter and stage-1 attention distillation",
+        "conversion_implemented": False,  # Whole-model conversion, kept as a boolean.
+        "attention_adapter_implemented": True,
+        "stage1_distillation_implemented": True,
         "full_model_conversion_implemented": False,
     }
     print(json.dumps(result, indent=2))

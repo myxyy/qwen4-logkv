@@ -9,6 +9,7 @@ import subprocess
 import time
 
 from .training_runtime import _hash, _json
+from .settings import PROJECT_ROOT
 
 
 def encode_record(record, tokenizer, reasoning_effort):
@@ -61,7 +62,7 @@ def build_cache(settings, args):
     if not 0 <= args.validation_fraction < 1:
         raise ValueError('validation-fraction must be in [0, 1)')
     device = torch.device(args.device)
-    dtype = torch.float32 if device.type == 'cpu' else torch.bfloat16
+    dtype = torch.bfloat16 if device.type == 'cuda' and args.precision == 'bf16' else torch.float32
     reader = WeightReader(settings.model_path)
     reader.check_layer(args.layer)
     tokenizer = AutoTokenizer.from_pretrained(settings.model_path, local_files_only=True, trust_remote_code=True)
@@ -156,7 +157,8 @@ def build_cache(settings, args):
                 'source': str(args.input.resolve()), 'source_sha256': source_hash,
                 'config_sha256': _hash(settings.model_path / 'config.json'),
                 'weight_index_sha256': _hash(settings.model_path / 'model.safetensors.index.json'),
-                'code_commit': subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip(),
+                'code_commit': subprocess.check_output(['git', 'rev-parse', 'HEAD'],
+                                                       cwd=PROJECT_ROOT, text=True).strip(),
                 'dtype': str(dtype), 'max_length': args.max_length, 'max_samples': args.max_samples,
                 'reasoning_effort': args.reasoning_effort, 'preserve_thinking': True,
                 'validation_fraction': args.validation_fraction, 'rejected': dict(rejected),
@@ -176,6 +178,7 @@ def main():
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--layer', type=int, default=3, help='zero-based QSA layer')
     parser.add_argument('--device', default='cuda:0')
+    parser.add_argument('--precision', choices=['bf16', 'fp32'], default='bf16', help='CPU always uses fp32')
     parser.add_argument('--max-length', type=int, default=4096)
     parser.add_argument('--max-samples', type=int)
     parser.add_argument('--validation-fraction', type=float, default=0.05)

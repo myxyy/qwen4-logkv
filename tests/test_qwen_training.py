@@ -123,7 +123,7 @@ def fixture(tmp_path, monkeypatch):
                                 for i in range(5, 11)))
     monkeypatch.setattr('transformers.AutoTokenizer.from_pretrained', lambda *a, **kw: Tokenizer())
     args = SimpleNamespace(input=source, output=settings.paths['DATASET_DIR'] / 'cache', layer=3,
-        device='cpu', max_length=9, max_samples=None, validation_fraction=0,
+        device='cpu', precision='bf16', max_length=9, max_samples=None, validation_fraction=0,
         reasoning_effort='high')
     build_cache(settings, args)
     return settings, args, teacher

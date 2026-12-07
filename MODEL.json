@@ -4,7 +4,7 @@
   "resolved_on": "2026-12-07",
   "source": "https://huggingface.co/api/models/Qwen/Qwen4-35B-A3B/revision/849378c8db0d4537b7c6731738147378729d8920",
   "license": "apache-2.0",
-  "scope": "metadata/tokenizer only; no weight download or conversion",
+  "scope": "pinned metadata/tokenizer provenance; weight download and verification status recorded separately",
   "transformers": "5.26.0",
   "files": [
     {
@@ -116,6 +116,8 @@
   "weight_index": {
     "total_size_bytes": 113646523896,
     "shard_count": 33,
-    "downloaded": false
+    "status_file": "/mnt/raid0/qwen4-logkv/logs/weights-20261207/download-status.json",
+    "verification_manifest": "weights-manifest-*.json in the model snapshot directory",
+    "verification_method": "all indexed shards checked against Hub LFS SHA-256 and byte size"
   }
 }

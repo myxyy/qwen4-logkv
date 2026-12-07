@@ -12,6 +12,7 @@ import subprocess
 import time
 
 from .training_runtime import TrainingRun, restore_rng, _hash, _json
+from .settings import PROJECT_ROOT
 
 
 class FeatureDataset:
@@ -77,6 +78,7 @@ def train(settings, args):
     random.seed(args.seed)
     np.random.seed(args.seed)
     torch.manual_seed(args.seed)
+    use_bf16 = device.type == 'cuda' and args.precision == 'bf16'
     dataset = FeatureDataset(args.data, settings)
     signature = {'stage': 'attention-local-v1', 'model_id': settings.model_id,
                  'revision': settings.model_revision, 'data_sha256': _hash(args.data / 'manifest.json'),
@@ -84,12 +86,13 @@ def train(settings, args):
                  'no_level_bias': args.no_level_bias, 'learning_rate': args.learning_rate,
                  'gradient_accumulation': args.gradient_accumulation, 'seed': args.seed,
                  'max_grad_norm': args.max_grad_norm, 'loss': args.loss,
-                 'precision': 'bf16-autocast-fp32-optimizer' if device.type == 'cuda' else 'fp32',
+                 'precision': 'bf16-autocast-fp32-optimizer' if use_bf16 else 'fp32',
                  'scheduler': 'constant', 'world_size': 1}
     with TrainingRun(settings, args.run_name, signature=signature, resume=args.resume,
                      max_checkpoints=args.max_checkpoints) as run:
         _json(run.session_path / 'arguments.json', dict(vars(args), data=str(args.data),
-            code_commit=subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip()))
+            code_commit=subprocess.check_output(['git', 'rev-parse', 'HEAD'],
+                                                 cwd=PROJECT_ROOT, text=True).strip()))
         log_path = settings.paths['LOG_DIR'] / args.run_name / 'training.log'
         def emit(event):
             line = json.dumps(event, allow_nan=False)
@@ -121,7 +124,7 @@ def train(settings, args):
               'step': step, 'data_state': cursor})
 
         def context():
-            return torch.autocast('cuda', dtype=torch.bfloat16) if device.type == 'cuda' else nullcontext()
+            return torch.autocast('cuda', dtype=torch.bfloat16) if use_bf16 else nullcontext()
 
         def state():
             return {'model': model.state_dict(), 'optimizer': optimizer.state_dict(),
@@ -250,6 +253,7 @@ def parser():
     p.add_argument('--data', type=Path, required=True)
     p.add_argument('--resume', choices=['latest'])
     p.add_argument('--device', default='cuda:0')
+    p.add_argument('--precision', choices=['bf16', 'fp32'], default='bf16', help='CPU always uses fp32')
     p.add_argument('--num-epochs', type=int, default=1, help='total epochs including before resume')
     p.add_argument('--max-hours', type=float, help='optional per-launch time limit; unlimited by default')
     p.add_argument('--max-steps', type=int, help='optional total optimizer step limit')
