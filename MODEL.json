@@ -1,0 +1,121 @@
+{
+  "model_id": "Qwen/Qwen4-35B-A3B",
+  "revision": "849378c8db0d4537b7c6731738147378729d8920",
+  "resolved_on": "2026-12-07",
+  "source": "https://huggingface.co/api/models/Qwen/Qwen4-35B-A3B/revision/849378c8db0d4537b7c6731738147378729d8920",
+  "license": "apache-2.0",
+  "scope": "metadata/tokenizer only; no weight download or conversion",
+  "transformers": "5.26.0",
+  "files": [
+    {
+      "path": "LICENSE",
+      "bytes": 11544,
+      "sha256": "bbedc3fda3305820b977265f01b8619d87570a6739de3a5582c3464840f1e57a"
+    },
+    {
+      "path": "README.md",
+      "bytes": 16298,
+      "sha256": "7703ae6c7d083ae929fdc70e014905f8b97b6417ca750bbeed2a71eca670a47e"
+    },
+    {
+      "path": "README-tokenizer.md",
+      "bytes": 7431,
+      "sha256": "2470b1f6cfb53ba6315270c97cf290e8cd5458a491cc5cd5a47c64709428df75"
+    },
+    {
+      "path": "config.json",
+      "bytes": 3831,
+      "sha256": "14f1a7430d1af641c545ad54bff3c0541994dc5a8061cd58245ff6f484a0b1ba"
+    },
+    {
+      "path": "configuration.json",
+      "bytes": 29,
+      "sha256": "8fa209ef18ac53dea0c47cf8d6f4e92c907565a4971bee413c1772e314a251fa"
+    },
+    {
+      "path": "generation_config.json",
+      "bytes": 201,
+      "sha256": "fd7aeda4b1c5c23c80381ab32a06bde66a1da9a0266a3ae75eff7395c83a09fc"
+    },
+    {
+      "path": "model.safetensors.index.json",
+      "bytes": 150088,
+      "sha256": "0e83dee470bca51ebfd44394ac57cd7136e3ce497660af7c47c171348242e947"
+    },
+    {
+      "path": "tokenizer_config.json",
+      "bytes": 7334,
+      "sha256": "905ca410d792e6ac350c8b3047f49ea51ab5e9a2e83f054226a68cf458112d15"
+    },
+    {
+      "path": "tokenization_qwen4.py",
+      "bytes": 14766,
+      "sha256": "ce4252e2cbc736892abbb28b20270c3aa72246c42699367d926de1128e6eaa18"
+    },
+    {
+      "path": "encoding_qwen4.py",
+      "bytes": 32745,
+      "sha256": "65b904c1196040fce39387469b9c94a80d005a031eef441fdcdc282f2ee50ad7"
+    },
+    {
+      "path": "processing_qwen4.py",
+      "bytes": 31336,
+      "sha256": "8dc71255f89c3011b1b5ff58fc273b924c758a7cc08b80655a319d41b582bef8"
+    },
+    {
+      "path": "qwen4_detector.py",
+      "bytes": 7781,
+      "sha256": "c2d6667ed07497bda43030ad7e5b971d5248dd36a1e95f85fa2d80c8f42c3e05"
+    },
+    {
+      "path": "tiktoken.model",
+      "bytes": 4827458,
+      "sha256": "0962a705e31bbe4a227efd28017240ad97378a5aeb16ea0fa0b818048dda7315"
+    },
+    {
+      "path": "preprocessor_config.json",
+      "bytes": 476,
+      "sha256": "87f21cf5bc2c54d3932ae6f9c1a7a7bae4fa08f622a78b92242ff291f1aaad3b"
+    },
+    {
+      "path": "processor_config.json",
+      "bytes": 132,
+      "sha256": "7d9a7834fe6f1b1510142f99002d51cef1654761976925642f08997b4dc276af"
+    },
+    {
+      "path": "video_preprocessor_config.json",
+      "bytes": 471,
+      "sha256": "c84e9c5e79d3d05b7cdd19362a03d9b41cc1cc1af4c41b7ddabe399c1628a85a"
+    },
+    {
+      "path": "tokenizer-compat/chat_template.jinja",
+      "bytes": 11897,
+      "sha256": "33d8fe1cbc49b3320af4afe54b00b9cb14dbf26745e2284fa601bbf46eb958e0"
+    },
+    {
+      "path": "tokenizer-compat/merges.txt",
+      "bytes": 3600846,
+      "sha256": "c816d8f77053cf52c4e3f7eca130460b3f6cc72c1eac31bb0251db38a86a75dd"
+    },
+    {
+      "path": "tokenizer-compat/tokenizer.json",
+      "bytes": 13305274,
+      "sha256": "acfb8b5f1aefe5b6705cb33f4bd82e0525efcd6c26658f26a15397696983262e"
+    },
+    {
+      "path": "tokenizer-compat/tokenizer_config.json",
+      "bytes": 8645,
+      "sha256": "316eca8075beddb07a7b31357de252d0a208b9e550d44ec723459e46c8dafda9"
+    },
+    {
+      "path": "tokenizer-compat/vocab.json",
+      "bytes": 6970804,
+      "sha256": "af00aa80af1c7596b813f6f4123ffc70791aeafcf903f66dc5506cf8d93b7b42"
+    }
+  ],
+  "weight_index": {
+    "total_size_bytes": 113646523896,
+    "shard_count": 33,
+    "downloaded": false
+  }
+}

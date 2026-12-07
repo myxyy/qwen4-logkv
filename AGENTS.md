@@ -1,0 +1,45 @@
+# Scope
+
+- Work in `/home/myxy/qwen4-logkv`. This is an independent Qwen4-to-LogKV research repo.
+- Read README.md, MODEL.json, UPSTREAM.json, doc/setup-validation-20261207.md,
+  and doc/handoff-20261207.md before architectural work. The handoff is a historical
+  research snapshot; current setup status is in README and the validation report.
+- `/home/myxy/llm-jp-logkv` and `/home/myxy/RecursiveCompressor` are read-only references
+  unless the user's task includes changes there. Never depend on their working trees at runtime.
+- Qwen4 conversion, training and real-weight quality evaluation are not implemented yet.
+  Initial proposal: retain 30 Gated DeltaNet layers and compare one QSA replacement first.
+  Preserve the four residual streams, norms, gates, MoE, position encoding and official tokenizer
+  before investigating additional changes. Architecture proposals are not validated findings.
+
+# Storage and reproducibility
+
+- Use `./scripts/uv.sh sync --locked` and `./scripts/uv.sh run --locked ...`.
+  The wrapper exports local .env before uv chooses its cache and environment.
+- Keep model weights, tokenizer assets, datasets, activations, checkpoints, logs, temporary
+  files and package environments/caches under `/mnt/raid0/qwen4-logkv` via .env.
+- Load settings before torch/HF imports. Local .env overrides inherited settings.
+  Never print secrets or commit .env. Update .env.example for new keys.
+- Pin model and dependency revisions. Record source commits, file hashes, settings and
+  validation. Preserve earlier runs and artifacts; use new run names for changed conditions.
+- Keep core provenance and MIT license; record semantic changes separately in UPSTREAM.json.
+- Commit coherent increments. Keep commands, README and experiment documentation synchronized.
+
+# Verification and experiments
+
+- CPU checks: `OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 CUDA_VISIBLE_DEVICES='' ./scripts/uv.sh run --locked pytest -q`.
+- Keep independent FP64 reference, streaming, prefill and gradient tests. BF16 comparisons need
+  explicit tolerances; numerical equivalence, language quality and throughput are separate claims.
+- Router weight freezing does not freeze expert assignments. Compare attention output, actual
+  router input, top-k routing and end-to-end quality. Final evaluation must use student routing.
+- Do not copy Llama/Harmony token IDs or cached datasets. Preserve Qwen4's official tokenization
+  and distinguish baseline official history handling from retained-thinking experiments.
+- Query-dependent LogKV pooling after Q-head expansion does not preserve GQA KV sharing.
+  Any remaining unbounded QSA cache makes total cache size linear in sequence length.
+- No training campaign is implied by setup checks. Normal continuous experiments use at most
+  two GPUs; consult the user before experiments expected to last eight hours or longer.
+  The old llm-jp six-GPU/eight-hour exception does not apply here. Check live GPU use first.
+- Future training CLI: run-name/resume latest, save_and_exit, latest two checkpoints configurable,
+  one total epoch and no wall-time limit by default. Preserve atomic saves and concurrency checks.
+- Future LogKV chat: session-isolated persistent state, append only new input, per-turn output cap,
+  reset/expiry/atomic commit, and no fixed input/history token cap. Native-model baseline limits
+  remain separate. Validate reasoning-history boundaries using Qwen4's own format.

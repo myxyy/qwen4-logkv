@@ -1,0 +1,37 @@
+[project]
+name = "qwen4-logkv"
+version = "0.1.0"
+description = "Research scaffold for Qwen4 MoE attention conversion to LogKV"
+readme = "README.md"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "torch==2.11.0",
+    "transformers==5.26.0",
+    "huggingface-hub>=2.4,<3",
+    "python-dotenv>=1.2,<2",
+    "tiktoken>=0.12,<1",
+    "xgrammar==0.2.9",
+    "pillow>=12,<13",
+]
+
+[project.scripts]
+qwen4-logkv = "qwen4_logkv.cli:main"
+
+[dependency-groups]
+dev = ["pytest>=9,<10"]
+
+[[tool.uv.index]]
+name = "pytorch-cu128"
+url = "https://download.pytorch.org/whl/cu128"
+explicit = true
+
+[tool.uv.sources]
+torch = { index = "pytorch-cu128" }
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-p no:cacheprovider"
+
+[build-system]
+requires = ["uv_build>=0.10.9,<0.11"]
+build-backend = "uv_build"
