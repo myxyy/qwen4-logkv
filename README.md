@@ -2,7 +2,8 @@
 
 Qwen4-35B-A3BのQwen Sparse AttentionをLogKVへ変換する研究用リポジトリ。
 現在はQSA単層のLogKVアダプター、教師特徴抽出、Attention出力蒸留を実装しています。
-全モデルの変換・自己routingでの調整・推論サーバ・長期品質評価は次の段階です。
+QSA 1層を全モデルへ組み込む比較用の推論経路も実装しています。
+全10 QSAの変換・自己routingでの調整・推論サーバ・長期品質評価は次の段階です。
 
 ## セットアップ
 
@@ -74,6 +75,25 @@ TensorBoardログは `logs/RUN_NAME/tensorboard/`、checkpointは `checkpoints/R
 未保存stepのイベントは表示から除外します。
 外部マシンからは `http://<訓練マシンのIPアドレス>:6006` で閲覧できます。
 主要指標のタグと訓練ループへの接続方法は [訓練共通機能](doc/training-runtime-20261207.md) を参照してください。
+
+## 段階1 checkpointの全モデル検証
+
+```bash
+CUDA_VISIBLE_DEVICES=0 ./scripts/uv.sh run --locked python scripts/validate_full_model.py \
+  --checkpoint /mnt/raid0/qwen4-logkv/checkpoints/distill-qsa3-10k-20261207/step-000009498 \
+  --data /mnt/raid0/qwen4-logkv/datasets/qsa3-sft-10k-4096-20261207 \
+  --output /mnt/raid0/qwen4-logkv/logs/full-validation-NEW_NAME \
+  --local-validation
+```
+
+新しい出力先を指定します。元モデル・未学習LogKV・蒸留済みLogKVの3条件で、
+同じ入力の最終logit、実際のtop-k routing、短い日本語応答を比較します。
+対象は最初のQSA（0始まりlayer 3）のみ。教師routingを強制しません。
+FP32、GPU 1台、CPU側のexpert重みとGPU上の6 GiB LRU cacheを使う検証専用実装です。
+CPU RAMにも余裕が必要です。`--expert-cache-gib` でGPU cache量を調節できます。
+生成はgreedy、reasoning effort off、1応答96 tokenまで。短い会話の各ターンは公式templateで
+再構築し、各応答内の生成にはcacheを使います。チャットサーバ用の永続session実装ではありません。
+残り9 QSAのKV cacheは系列長に比例するため、この段階を無制限contextモデルとは扱いません。
 
 ## 出典と範囲
 

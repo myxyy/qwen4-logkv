@@ -1,0 +1,79 @@
+import json
+
+import pytest
+import torch
+from safetensors.torch import save_file
+from transformers import Qwen4MoeConfig
+from transformers.models.qwen4_moe.modeling_qwen4_moe import Qwen4MoeTextModel
+
+from test_qwen_training import tiny_config
+from qwen4_logkv.full_inference import FullTextInference, ExpertWeightCache
+from qwen4_logkv.weights import PREFIX
+
+
+@pytest.fixture
+def model(tmp_path):
+    torch.manual_seed(17)
+    config = tiny_config()
+    # A second native QSA must keep working after replacing the first cache layer.
+    config.num_hidden_layers = 8
+    config.layer_types = ['linear_attention'] * 3 + ['indexed_attention']
+    config.layer_types *= 2
+    native = Qwen4MoeTextModel(config).eval().requires_grad_(False)
+    head = torch.nn.Linear(config.hidden_size, config.vocab_size, bias=False).eval()
+    Qwen4MoeConfig(text_config=config.to_dict()).save_pretrained(tmp_path)
+    tensors = {}
+    for key, value in native.state_dict().items():
+        if key.endswith('ngram_embedding.weight'):
+            for i, part in enumerate(value.chunk(3)):
+                tensors[PREFIX + key[:-7] + f'.shard_{i}.weight'] = part.contiguous()
+        else:
+            tensors[PREFIX + key] = value.contiguous()
+    tensors['lm_head.weight'] = head.weight.detach()
+    save_file(tensors, tmp_path / 'model.safetensors')
+    (tmp_path / 'model.safetensors.index.json').write_text(json.dumps({
+        'weight_map': {key: 'model.safetensors' for key in tensors}}))
+    engine = FullTextInference(tmp_path, device='cpu', expert_cache_gib=0.00001)
+    return engine, native, head
+
+
+@torch.inference_mode()
+def test_native_equivalence_and_actual_router_traces(model):
+    engine, native, head = model
+    ids = torch.tensor([[2, 3, 5, 8, 9, 12, 4, 3, 2, 11, 7]])
+    expected = head(native(ids, use_cache=False).last_hidden_state)
+    actual, trace = engine.forward_tokens(ids, logits_to_keep=0, trace=True)
+    torch.testing.assert_close(actual, expected, rtol=1e-5, atol=1e-6)
+    assert len(trace['routers']) == 8
+    assert trace['routers'][7]['indices'].shape == (11, 2)
+    assert engine.weight_cache.bytes <= engine.weight_cache.max_bytes
+    assert engine.weight_cache.misses > 0
+
+
+@pytest.mark.parametrize('mode', ['base', 'untrained'])
+@torch.inference_mode()
+def test_streaming_with_first_qsa_replaced(model, mode):
+    engine, _, _ = model
+    engine.set_mode(mode)
+    ids = torch.tensor([[2, 3, 5, 8, 9, 12, 4, 3, 2, 11, 7]])
+    full, _ = engine.forward_tokens(ids, logits_to_keep=0)
+    state = engine.new_state()
+    outputs = []
+    for start, end in [(0, 3), (3, 8), (8, 9), (9, 11)]:
+        output, _ = engine.forward_tokens(ids[:, start:end], state=state, logits_to_keep=0)
+        outputs.append(output)
+    torch.testing.assert_close(torch.cat(outputs, 1), full, rtol=1e-4, atol=1e-5)
+    assert state.offset == 11
+    engine.set_mode('untrained' if mode == 'base' else 'base')
+    with pytest.raises(ValueError, match='different model mode'):
+        engine.forward_tokens(ids, state=state)
+
+
+def test_expert_cache_evicts_and_reuses():
+    cache = ExpertWeightCache(32)
+    x = torch.ones(2, 2)
+    first = cache.get((0, 0), x, x, 'cpu', torch.float32)
+    assert cache.get((0, 0), x, x, 'cpu', torch.float32) is first
+    cache.get((0, 1), x, x, 'cpu', torch.float32)
+    assert len(cache.entries) == 1 and cache.bytes == 32
+    assert (cache.hits, cache.misses) == (1, 2)

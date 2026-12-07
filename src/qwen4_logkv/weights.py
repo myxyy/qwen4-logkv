@@ -56,7 +56,7 @@ class WeightReader:
         with safe_open(self.snapshot / self.index[name], framework='pt', device='cpu') as f:
             return f.get_tensor(name)
 
-    def module(self, factory, prefix, *, device, dtype):
+    def module(self, factory, prefix, *, device, dtype, transform=None):
         with torch.device('meta'):
             module = factory()
         # Replace only the storage/lookup of the PLE table. Native hash, norm,
@@ -70,6 +70,8 @@ class WeightReader:
                     raise ValueError('No PLE embedding shards found')
                 module.set_submodule(name, ShardedEmbedding(self.snapshot,
                     [(key, value) for _, key, value in sorted(shards)], dtype=dtype))
+        if transform is not None:
+            transform(module)
         state = {}
         for key in module.state_dict():
             value = self.tensor(prefix + key)
@@ -85,9 +87,9 @@ class WeightReader:
         return self.module(lambda: Qwen4MoeTextAttention(self.config, layer),
                            f'{PREFIX}layers.{layer}.self_attn.', device=device, dtype=dtype)
 
-    def decoder(self, layer, *, device, dtype):
+    def decoder(self, layer, *, device, dtype, transform=None):
         return self.module(lambda: Qwen4MoeTextDecoderLayer(self.config, layer),
-                           f'{PREFIX}layers.{layer}.', device=device, dtype=dtype)
+                           f'{PREFIX}layers.{layer}.', device=device, dtype=dtype, transform=transform)
 
     def check_layer(self, layer):
         if not 0 <= layer < self.config.num_hidden_layers or self.config.layer_types[layer] != 'indexed_attention':
