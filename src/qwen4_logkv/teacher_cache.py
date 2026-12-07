@@ -3,6 +3,7 @@ import argparse
 from collections import Counter
 import hashlib
 import json
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -13,6 +14,9 @@ from .settings import PROJECT_ROOT
 
 
 def encode_record(record, tokenizer, reasoning_effort):
+    reasoning_effort = record.get('reasoning_effort', reasoning_effort)
+    if reasoning_effort not in ('low', 'medium', 'high'):
+        raise ValueError('unsupported reasoning effort')
     if isinstance(record.get('text'), str) and set(record) == {'text'}:
         if not record['text'].strip():
             raise ValueError('empty text')
@@ -89,11 +93,17 @@ def build_cache(settings, args):
                 rejected['duplicate'] += 1
                 continue
             seen.add(digest)
-            split = 'validation' if int(digest[:8], 16) / 2**32 < args.validation_fraction else 'train'
+            group = raw.get('group_hash', digest)
+            if not isinstance(group, str) or not re.fullmatch('[0-9a-f]{64}', group):
+                raise ValueError('group_hash must be a SHA-256 hex digest')
+            split = 'validation' if int(group[:8], 16) / 2**32 < args.validation_fraction else 'train'
             path = f'{len(records):08d}.pt'
             _save_tensor(scratch / path, {'input_ids': torch.tensor([ids], dtype=torch.long)})
             records.append({'path': path, 'tokens': len(ids), 'split': split, 'source_line': line_no,
-                            'token_sha256': digest, 'turns': sum(m.get('role') == 'assistant'
+                            'token_sha256': digest, 'group_hash': group,
+                            'reasoning_effort': raw.get('reasoning_effort', args.reasoning_effort),
+                            'provenance': raw.get('provenance', {}),
+                            'turns': sum(m.get('role') == 'assistant'
                                 for m in raw.get('messages', []))})
             if args.max_samples is not None and len(records) >= args.max_samples:
                 break
@@ -117,6 +127,12 @@ def build_cache(settings, args):
             hidden = torch.nn.functional.embedding(data['input_ids'], embedding).to(dtype)
             data['hidden'] = hidden.repeat(1, 1, reader.config.hc_count)
             _save_tensor(path, data)
+            done = int(record['path'].split('.')[0]) + 1
+            if done % 50 == 0 or done == len(records):
+                progress = {'stage': 'embedding', 'samples': done, 'total_samples': len(records),
+                            'elapsed_seconds': time.monotonic() - started}
+                _json(output / 'progress.json', progress)
+                print(json.dumps(progress), flush=True)
         del embedding
         rotary = Qwen4MoeTextRotaryEmbedding(reader.config).to(device)
         for layer_idx in range(args.layer + 1):
@@ -147,8 +163,11 @@ def build_cache(settings, args):
                                            ple_input_ids=ids).cpu()
                     _save_tensor(path, data)
                 if (i + 1) % 50 == 0 or i + 1 == len(records):
-                    print(json.dumps({'stage': 'teacher', 'layer': layer_idx, 'samples': i + 1,
-                                      'elapsed_seconds': time.monotonic() - started}), flush=True)
+                    progress = {'stage': 'teacher', 'layer': layer_idx, 'samples': i + 1,
+                                'total_samples': len(records),
+                                'elapsed_seconds': time.monotonic() - started}
+                    _json(output / 'progress.json', progress)
+                    print(json.dumps(progress), flush=True)
             del layer
             if device.type == 'cuda':
                 torch.cuda.empty_cache()
@@ -161,11 +180,14 @@ def build_cache(settings, args):
                                                        cwd=PROJECT_ROOT, text=True).strip(),
                 'dtype': str(dtype), 'max_length': args.max_length, 'max_samples': args.max_samples,
                 'reasoning_effort': args.reasoning_effort, 'preserve_thinking': True,
+                'reasoning_effort_counts': dict(Counter(r['reasoning_effort'] for r in records)),
                 'validation_fraction': args.validation_fraction, 'rejected': dict(rejected),
                 'records': records}
     _json(output / 'manifest.json', manifest)
     shutil.rmtree(scratch)
     (output / 'incomplete.json').unlink()
+    _json(output / 'progress.json', {'stage': 'completed', 'samples': len(records),
+                                    'elapsed_seconds': time.monotonic() - started})
     print(f'Completed teacher cache: {output}', flush=True)
     return manifest
 

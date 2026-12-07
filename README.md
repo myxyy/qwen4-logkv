@@ -42,6 +42,7 @@ uv実行前に設定を読み、継承されたHF/uvパスより優先します�
 FFN・routerは更新しません。既定は通算1 epoch、時間制限なし。
 重み取得、データ形式、教師cache作成、学習条件と制限は
 [段階1の蒸留手順](doc/stage1-distillation-20261207.md) を参照してください。
+公開SFTから1万件を準備・抽出する実行条件は [1万件の特徴抽出](doc/extraction-10k-20261207.md)。
 
 ```bash
 just weights  # 固定revisionの重み取得と全shardのSHA-256検証
