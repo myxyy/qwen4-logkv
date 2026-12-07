@@ -1,5 +1,11 @@
 # QSA 1層のAttention出力蒸留（2026-12-07）
 
+2026-12-08追記: 全33 shardの取得・SHA-256照合、1万件の特徴抽出、
+`distill-qsa3-10k-20261207` の1 epoch学習（step 9498）が完了。
+checkpointを全モデルへ組み込む比較用推論経路を追加した。
+結果は [段階1 checkpointの検証](stage1-validation-20261208.md) を参照。
+以下の取得ジョブの説明・初期検証件数は実装当時の記録。
+
 引き継ぎ書の段階1を実装した。教師と生徒へ同じ教師Attention入力を与え、
 LogKVのQ/K/V/O射影をフルパラメータ更新する。Q射影に含まれる出力ゲートも更新する。
 Q/K RMSNormは凍結し、元の部分M-RoPE、sigmoidゲート、GQA射影を保持する。
@@ -10,7 +16,8 @@ LogKV参照コア自体は無改変。
 FFN・router・GatedDeltaNet・4本の残差streamは教師特徴の抽出時に元の計算を使う。
 これらは訓練対象ではない。現在のcheckpointは単一Attention層の重みと学習状態であり、
 そのまま全モデル用の `from_pretrained` やチャットサーバへ渡す形式ではない。
-生徒自身のroutingを使う全体調整、logit KL、全10 QSA変換、長期対話評価は次の段階。
+生徒自身のroutingを使う全体調整、logit KLによる訓練、全10 QSA変換、長期対話評価は次の段階。
+logit KLの測定と実際の生徒routingによる短い生成比較は上記の検証スクリプトで行う。
 
 ## 重み取得
 
