@@ -58,8 +58,9 @@ just weights  # 固定revisionの重み取得と全shardのSHA-256検証
 ```bash
 just save-and-exit             # 実行中のrunが1つなら自動選択
 just save-and-exit RUN_NAME    # 複数runがある場合に対象を指定
-just tensorboard              # http://127.0.0.1:6006
+just tensorboard              # 0.0.0.0:6006で待ち受け
 just tensorboard 6007          # ポート変更
+just tensorboard 6006 127.0.0.1 # 待ち受けアドレスを変更
 ```
 
 停止コマンドは要求を送信し、対応した訓練ループがoptimizer step境界でcheckpointを保存して終了します。
@@ -70,7 +71,8 @@ just tensorboard 6007          # ポート変更
 
 TensorBoardログは `logs/RUN_NAME/tensorboard/`、checkpointは `checkpoints/RUN_NAME/`。
 どちらもDATA_DIR以下です。再開後も同じrun・通算stepで記録し、最新checkpointより後の
-未保存stepのイベントは表示から除外します。Remote SSHではVS Codeのポート転送で6006を開きます。
+未保存stepのイベントは表示から除外します。
+外部マシンからは `http://<訓練マシンのIPアドレス>:6006` で閲覧できます。
 主要指標のタグと訓練ループへの接続方法は [訓練共通機能](doc/training-runtime-20261207.md) を参照してください。
 
 ## 出典と範囲

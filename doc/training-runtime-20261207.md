@@ -14,9 +14,13 @@ cd /home/myxy/qwen4-logkv
 just save-and-exit
 # 実行中runが複数なら指定必須
 just save-and-exit RUN_NAME
-just tensorboard          # localhost:6006
+just tensorboard          # 0.0.0.0:6006で待ち受け
 just tensorboard 6007
+just tensorboard 6006 127.0.0.1  # 待ち受けアドレスを変更
 ```
+
+既定hostは `0.0.0.0`。外部マシンから `http://<訓練マシンのIPアドレス>:6006` で閲覧する。
+直接CLIを使う場合も `qwen4-logkv tensorboard --host 0.0.0.0 --port 6006` と指定できる。
 
 停止要求は `EXPERIMENT_DIR/RUN_NAME/control.cmd` へ原子的に書く。
 flockで実行中runを確認し、1つだけなら自動選択、0個／複数ならエラー。

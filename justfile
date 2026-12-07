@@ -24,5 +24,5 @@ validate-metadata:
 save-and-exit run_name='':
     ./scripts/uv.sh run --locked qwen4-logkv request-stop --run-name "$1"
 
-tensorboard port='6006':
-    ./scripts/uv.sh run --locked qwen4-logkv tensorboard --port "$1"
+tensorboard port='6006' host='0.0.0.0':
+    ./scripts/uv.sh run --locked qwen4-logkv tensorboard --port "$1" --host "$2"

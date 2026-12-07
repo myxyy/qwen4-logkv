@@ -14,6 +14,7 @@ def main() -> None:
                                            "request-stop", "tensorboard"])
     parser.add_argument("--run-name", default="")
     parser.add_argument("--port", type=int, default=6006)
+    parser.add_argument("--host", default="0.0.0.0")
     args = parser.parse_args()
     settings = load_settings()
     if args.command == "request-stop":
@@ -31,7 +32,7 @@ def main() -> None:
         settings.prepare_storage()
         raise SystemExit(subprocess.call([
             sys.executable, "-m", "tensorboard.main", "--logdir", str(settings.paths['LOG_DIR']),
-            "--host", "127.0.0.1", "--port", str(args.port),
+            "--host", args.host, "--port", str(args.port),
         ]))
     if args.command == "download-metadata":
         from .model_metadata import download_metadata
