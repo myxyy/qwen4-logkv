@@ -65,3 +65,29 @@ cat /mnt/raid0/qwen4-logkv/logs/extract-qsa7-10k-20261208/job-status.json
 抽出先のmanifest確定・incomplete.json除去だけでなく、coordinatorの
 `phase=completed` と `verification.json` による全件検査完了まで確認する。
 layer 7の訓練は新しいrun名で行う。layer 3との同時置換の推論評価は別途必要。
+
+## 完了確認と蒸留コマンド
+
+全件監査まで正常終了（exit code 0、約5時間33分）。10,000ファイルのSHA-256・shape・
+有限値・BF16・来歴と、layer 3と同じ入力/分割を確認済み。
+train 9,498 / validation 502、17,123,000 tokens、特徴144,679,174,000 bytes。
+manifest SHA-256: `7d2f85db6c93df6808c34dd7175f03429cdf5f983678c64d1ff3f190a8057a5b`。
+
+以下はユーザーが起動するlayer 7単層の新規訓練。layerはcacheのmanifestから自動選択する。
+layer 3と同じFP32・学習率1e-5・相対MSE・chunk=4で1 epoch、時間制限なし。
+
+```bash
+cd /home/myxy/qwen4-logkv
+OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 CUDA_VISIBLE_DEVICES=0 \
+  ./scripts/uv.sh run --locked python scripts/run_distillation.py \
+  --run-name distill-qsa7-10k-20261208 \
+  --data /mnt/raid0/qwen4-logkv/datasets/qsa7-sft-10k-4096-20261208 \
+  --device cuda:0 --precision fp32 --num-epochs 1 \
+  --learning-rate 1e-5 --eval-every 500 --save-every 100 --max-checkpoints 2
+
+just save-and-exit distill-qsa7-10k-20261208
+just tensorboard
+```
+
+途中からの再開は訓練コマンドに `--resume latest` を追加する。
+layer 3のrun/checkpointは再開元に指定しない。今回の提示時点では訓練を起動していない。
