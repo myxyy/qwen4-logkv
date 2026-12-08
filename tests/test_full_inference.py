@@ -9,6 +9,8 @@ from transformers.models.qwen4_moe.modeling_qwen4_moe import Qwen4MoeTextModel
 from test_qwen_training import tiny_config
 from qwen4_logkv.full_inference import FullTextInference, ExpertWeightCache
 from qwen4_logkv.weights import PREFIX
+from qwen4_logkv.qwen_attention import QwenLogKVAttention
+from qwen4_logkv.training_runtime import _hash
 
 
 @pytest.fixture
@@ -77,3 +79,48 @@ def test_expert_cache_evicts_and_reuses():
     cache.get((0, 1), x, x, 'cpu', torch.float32)
     assert len(cache.entries) == 1 and cache.bytes == 32
     assert (cache.hits, cache.misses) == (1, 2)
+
+
+@torch.inference_mode()
+def test_two_checkpoints_composition_streaming_and_mode_reset(model, tmp_path):
+    old_engine, native, head = model
+    snapshot = old_engine.reader.snapshot
+    paths = []
+    for layer in (3, 7):
+        path = tmp_path / f'checkpoint-{layer}'
+        path.mkdir()
+        adapter = QwenLogKVAttention(old_engine.reader.attention(layer))
+        adapter.o_proj.weight.mul_(0.9)
+        torch.save({'model': adapter.state_dict()}, path / 'state.pt')
+        (path / 'complete.json').write_text(json.dumps({'sha256': _hash(path / 'state.pt'),
+            'signature': {'layer': layer, 'revision': snapshot.name, 'stage': 'attention-local-v1',
+                          'chunk_size': 4, 'no_level_bias': False}}))
+        paths.append(path)
+    engine = FullTextInference(snapshot, layer=7, checkpoint=paths[1],
+        previous_checkpoints=[paths[0]], device='cpu', expert_cache_gib=0.00001)
+    ids = torch.tensor([[2, 3, 5, 8, 9, 12, 4, 3, 2, 11, 7]])
+    outputs = {}
+    for mode in ('base', 'untrained', 'distilled', 'previous', 'combined', 'base'):
+        engine.set_mode(mode)
+        full, _ = engine.forward_tokens(ids, logits_to_keep=0)
+        if mode == 'base':
+            torch.testing.assert_close(full, head(native(ids, use_cache=False).last_hidden_state),
+                                       rtol=1e-5, atol=1e-6)
+        outputs[mode] = full
+        if mode == 'combined':
+            state = engine.new_state()
+            chunks = [engine.forward_tokens(ids[:, a:b], state=state, logits_to_keep=0)[0]
+                      for a, b in [(0, 3), (3, 8), (8, 9), (9, 11)]]
+            torch.testing.assert_close(torch.cat(chunks, 1), full, rtol=1e-4, atol=1e-5)
+            assert set(state.cache.logkv_states) == {3, 7}
+            assert all(s.offset == 11 for s in state.cache.logkv_states.values())
+        if mode in ('previous', 'combined'):
+            assert engine.layers[3].self_attn is engine.previous_distilled['3']
+        else:
+            assert engine.layers[3].self_attn is engine.previous_native['3']
+    assert not torch.equal(outputs['previous'], outputs['combined'])
+    assert not torch.equal(outputs['distilled'], outputs['combined'])
+    # Reject misleading or duplicated checkpoint composition.
+    with pytest.raises(ValueError, match='distinct earlier'):
+        FullTextInference(snapshot, layer=7, device='cpu', checkpoint=paths[1],
+                          previous_checkpoints=[paths[1]])

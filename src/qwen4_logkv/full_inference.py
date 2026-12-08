@@ -1,4 +1,4 @@
-"""Text-only, batch-one evaluation of native Qwen4 with one optional LogKV QSA.
+"""Text-only, batch-one evaluation of native Qwen4 with selected LogKV QSAs.
 
 Inference only. Frozen experts stay CPU-backed; selected expert weights are
 copied to the execution device. Uses native residual/PLE/DeltaNet/router modules.
@@ -100,7 +100,7 @@ class InferenceState:
 
 class FullTextInference(nn.Module):
     def __init__(self, snapshot, *, layer=3, device='cuda:0', dtype=torch.float32,
-                 expert_cache_gib=6, checkpoint=None, progress=None):
+                 expert_cache_gib=6, checkpoint=None, progress=None, previous_checkpoints=None):
         super().__init__()
         self.reader = reader = WeightReader(snapshot)
         reader.check_layer(layer)
@@ -131,15 +131,9 @@ class FullTextInference(nn.Module):
         chunk_size, no_level_bias = 4, False
         saved = None
         if checkpoint is not None:
-            meta = json.loads((checkpoint / 'complete.json').read_text())
-            if _hash(checkpoint / 'state.pt') != meta['sha256']:
-                raise ValueError('Checkpoint hash mismatch')
+            meta, saved = self._read_checkpoint(checkpoint, layer)
             signature = meta['signature']
-            if (signature['layer'] != layer or signature['revision'] != snapshot.name
-                    or signature['stage'] != 'attention-local-v1'):
-                raise ValueError('Checkpoint/model/layer mismatch')
             chunk_size, no_level_bias = signature['chunk_size'], signature['no_level_bias']
-            saved = torch.load(checkpoint / 'state.pt', map_location='cpu', weights_only=True)
             self.checkpoint_metadata = meta
         def adapter():
             return QwenLogKVAttention(self.native_attention, chunk_size=chunk_size, no_level_bias=no_level_bias)
@@ -147,10 +141,38 @@ class FullTextInference(nn.Module):
         self.distilled = ConvertedAttention(adapter(), layer) if saved is not None else None
         if saved is not None:
             self.distilled.adapter.load_state_dict(saved['model'], strict=True)
+        self.previous_native = nn.ModuleDict()
+        self.previous_distilled = nn.ModuleDict()
+        self.previous_metadata = {}
+        for path in previous_checkpoints or []:
+            meta = json.loads((path / 'complete.json').read_text())
+            index = meta['signature']['layer']
+            reader.check_layer(index)
+            if index >= layer or str(index) in self.previous_native:
+                raise ValueError('Previous checkpoints must identify distinct earlier QSA layers')
+            meta, state = self._read_checkpoint(path, index)
+            sig = meta['signature']
+            native = self.layers[index].self_attn
+            converted = ConvertedAttention(QwenLogKVAttention(native, chunk_size=sig['chunk_size'],
+                no_level_bias=sig['no_level_bias']), index)
+            converted.adapter.load_state_dict(state['model'], strict=True)
+            self.previous_native[str(index)] = native
+            self.previous_distilled[str(index)] = converted
+            self.previous_metadata[str(index)] = meta
         for attention in (self.native_attention, self.untrained, self.distilled):
             if attention is not None:
                 attention.register_forward_hook(self._attention_hook)
         self.requires_grad_(False).eval()
+
+    def _read_checkpoint(self, path, layer):
+        meta = json.loads((path / 'complete.json').read_text())
+        if _hash(path / 'state.pt') != meta['sha256']:
+            raise ValueError('Checkpoint hash mismatch')
+        signature = meta['signature']
+        if (signature['layer'] != layer or signature['revision'] != self.reader.snapshot.name
+                or signature['stage'] != 'attention-local-v1'):
+            raise ValueError('Checkpoint/model/layer mismatch')
+        return meta, torch.load(path / 'state.pt', map_location='cpu', weights_only=True)
 
     def _router_hook(self, layer):
         def hook(module, args, output):
@@ -165,9 +187,14 @@ class FullTextInference(nn.Module):
 
     def set_mode(self, mode):
         options = {'base': self.native_attention, 'untrained': self.untrained, 'distilled': self.distilled}
+        if self.previous_native:
+            options.update(previous=self.native_attention, combined=self.distilled)
         if mode not in options or options[mode] is None:
             raise ValueError('Unavailable model mode')
         self.layers[self.layer].self_attn = options[mode]
+        for index, native in self.previous_native.items():
+            self.layers[int(index)].self_attn = (
+                self.previous_distilled[index] if mode in ('previous', 'combined') else native)
         self.mode = mode
 
     def new_state(self):

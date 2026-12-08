@@ -7,10 +7,12 @@
 - `/home/myxy/llm-jp-logkv` and `/home/myxy/RecursiveCompressor` are read-only references
   unless the user's task includes changes there. Never depend on their working trees at runtime.
 - Isolated QSA-to-LogKV projection conversion and stage-1 local attention distillation
-  are implemented; see doc/stage1-distillation-20261207.md. Single-QSA full-model
+  are implemented; see doc/stage1-distillation-20261207.md. Selected-QSA full-model
   evaluation uses full_inference.py and scripts/validate_full_model.py; frozen experts
   are CPU-backed with a bounded GPU cache. All-QSA conversion and student-routing
   fine-tuning remain pending. Keep short smoke quality separate from long-context validation.
+  The evaluator infers the target layer from the feature manifest; --previous-checkpoint
+  adds earlier-only and combined trained-QSA comparisons with isolated cache states.
   Retain 30 Gated DeltaNet layers and compare one QSA replacement first.
   Preserve the four residual streams, norms, gates, MoE, position encoding and official tokenizer
   before investigating additional changes. Architecture proposals are not validated findings.

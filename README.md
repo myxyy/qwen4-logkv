@@ -98,6 +98,12 @@ CPU RAMにも余裕が必要です。`--expert-cache-gib` でGPU cache量を調�
 再構築し、各応答内の生成にはcacheを使います。チャットサーバ用の永続session実装ではありません。
 残り9 QSAのKV cacheは系列長に比例するため、この段階を無制限contextモデルとは扱いません。
 
+次のQSAを蒸留した後は、その層のcheckpoint/dataを指定すると対象層が自動選択されます。
+さらに `--previous-checkpoint CHECKPOINT` で前の層の学習済みcheckpointを指定すると、
+「前の層だけ置換」と「両方を置換」の比較が加わります（複数指定可）。
+`--long-prefix-examples 1` はvalidationから3584〜4096 tokenの完全なマルチターン会話を
+source順で1件追加します。実際の生徒routingで評価し、過去の層は各条件に応じて復元します。
+
 ## 出典と範囲
 
 LogKVコアは [UPSTREAM.json](UPSTREAM.json) に記録した参照元の無改変コピーです。
