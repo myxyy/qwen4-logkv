@@ -66,6 +66,9 @@ validationはtoken列のhashで固定分割し、同じ会話がtrainとvalidati
 ```
 
 `--layer` は0始まりで、3が最初のQSA。7、11なども選べる。
+複数QSAの一括抽出・数層のGPU内処理・ブロック境界からの再開には、新しい `--layers` を使う。
+詳細は [層グループ単位の抽出](extraction-grouped-20261208.md)。この形式では訓練の `--data` に
+出力先の `layer-0015/` 等の子ディレクトリを指定する。
 教師はembedding→対象層までを層ごとにGPUへ読み込み、途中の4-stream状態をRAIDへ保存する。
 約41 GBのPLE n-gram tableはCPUのmmapで必要行だけ参照し、結合・GPU常駐を避ける。
 対象QSAへ入る、attn hyper-connection適用後の2048次元入力と、

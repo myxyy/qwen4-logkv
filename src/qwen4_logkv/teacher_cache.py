@@ -52,28 +52,8 @@ def _save_tensor(path, value):
     temporary.replace(path)
 
 
-def build_cache(settings, args):
+def tokenize_records(args, tokenizer, scratch):
     import torch
-    from transformers import AutoTokenizer
-    from transformers.models.qwen4_moe.modeling_qwen4_moe import Qwen4MoeTextRotaryEmbedding
-    from .weights import WeightReader, PREFIX
-
-    output = args.output.resolve()
-    if not output.is_relative_to(settings.paths['DATASET_DIR']):
-        raise ValueError('output must be under DATASET_DIR')
-    if args.max_length < 2 or args.max_samples is not None and args.max_samples < 1:
-        raise ValueError('positive max-samples and max-length >= 2 required')
-    if not 0 <= args.validation_fraction < 1:
-        raise ValueError('validation-fraction must be in [0, 1)')
-    device = torch.device(args.device)
-    dtype = torch.bfloat16 if device.type == 'cuda' and args.precision == 'bf16' else torch.float32
-    reader = WeightReader(settings.model_path)
-    reader.check_layer(args.layer)
-    tokenizer = AutoTokenizer.from_pretrained(settings.model_path, local_files_only=True, trust_remote_code=True)
-    output.mkdir(parents=True, exist_ok=False)
-    scratch = output / 'working'
-    scratch.mkdir()
-    _json(output / 'incomplete.json', {'stage': 'tokenize', 'source': str(args.input.resolve())})
     records, rejected, seen = [], Counter(), set()
     source_hash = _hash(args.input)
     with args.input.open() as stream:
@@ -111,6 +91,32 @@ def build_cache(settings, args):
         raise ValueError('No accepted examples; incomplete cache retained for inspection')
     if _hash(args.input) != source_hash:
         raise ValueError('Input changed during tokenization')
+    return records, rejected, source_hash
+
+
+def build_cache(settings, args):
+    import torch
+    from transformers import AutoTokenizer
+    from transformers.models.qwen4_moe.modeling_qwen4_moe import Qwen4MoeTextRotaryEmbedding
+    from .weights import WeightReader, PREFIX
+
+    output = args.output.resolve()
+    if not output.is_relative_to(settings.paths['DATASET_DIR']):
+        raise ValueError('output must be under DATASET_DIR')
+    if args.max_length < 2 or args.max_samples is not None and args.max_samples < 1:
+        raise ValueError('positive max-samples and max-length >= 2 required')
+    if not 0 <= args.validation_fraction < 1:
+        raise ValueError('validation-fraction must be in [0, 1)')
+    device = torch.device(args.device)
+    dtype = torch.bfloat16 if device.type == 'cuda' and args.precision == 'bf16' else torch.float32
+    reader = WeightReader(settings.model_path)
+    reader.check_layer(args.layer)
+    tokenizer = AutoTokenizer.from_pretrained(settings.model_path, local_files_only=True, trust_remote_code=True)
+    output.mkdir(parents=True, exist_ok=False)
+    scratch = output / 'working'
+    scratch.mkdir()
+    _json(output / 'incomplete.json', {'stage': 'tokenize', 'source': str(args.input.resolve())})
+    records, rejected, source_hash = tokenize_records(args, tokenizer, scratch)
     tokens = sum(r['tokens'] for r in records)
     # Intermediate four-stream states dominate disk. Include final X/Y features and headroom.
     estimate = tokens * reader.config.hidden_size * (reader.config.hc_count + 2) * dtype.itemsize * 1.2
@@ -198,11 +204,22 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--input', type=Path, required=True, help='JSONL: complete messages or text')
     parser.add_argument('--output', type=Path, required=True)
-    parser.add_argument('--layer', type=int, default=3, help='zero-based QSA layer')
+    layers = parser.add_mutually_exclusive_group()
+    layers.add_argument('--layer', type=int, default=3, help='zero-based QSA layer (legacy layout)')
+    layers.add_argument('--layers', type=int, nargs='+', help='QSA layers extracted in one teacher pass')
+    parser.add_argument('--layer-group-size', type=int, default=4, help='resident blocks for --layers')
+    parser.add_argument('--resume-boundary', type=Path, help='completed grouped extraction boundary; new output required')
     parser.add_argument('--device', default='cuda:0')
     parser.add_argument('--precision', choices=['bf16', 'fp32'], default='bf16', help='CPU always uses fp32')
     parser.add_argument('--max-length', type=int, default=4096)
     parser.add_argument('--max-samples', type=int)
     parser.add_argument('--validation-fraction', type=float, default=0.05)
     parser.add_argument('--reasoning-effort', choices=['low', 'high', 'xhigh', 'off'], default='high')
-    build_cache(settings, parser.parse_args())
+    args = parser.parse_args()
+    if args.layers:
+        from .grouped_teacher_cache import build_grouped_cache
+        build_grouped_cache(settings, args)
+    elif args.resume_boundary:
+        parser.error('--resume-boundary requires --layers')
+    else:
+        build_cache(settings, args)

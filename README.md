@@ -48,7 +48,8 @@ FFN・routerは更新しません。既定は通算1 epoch、時間制限なし�
 続くlayer 11の準備・実行条件は [layer 11の特徴抽出](doc/extraction-qsa11-20261208.md)。
 次層へ進む前の再計算・中間I/Oの調査と改善案は
 [特徴抽出の効率調査](doc/extraction-efficiency-20261208.md) を参照してください。
-複数QSAの一括抽出・ブロック境界からの再開は少数の実重みで一致を確認済みですが、CLIへの実装は未実施です。
+複数QSAの一括抽出・ブロック境界からの再開・数層のGPU内処理を実装しました。
+新CLIとlayer 15の抽出条件は [層グループ単位の特徴抽出](doc/extraction-grouped-20261208.md) を参照してください。
 
 ```bash
 just weights  # 固定revisionの重み取得と全shardのSHA-256検証
