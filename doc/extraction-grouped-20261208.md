@@ -93,3 +93,10 @@ bitwise一致。全256特徴ファイルとlayer 15の全64ブロック状態を
 `smoke-verification.json`、`smoke-group8-verification.json`、`estimate.json` に根拠を保存。
 本実行はfeature 10,000件に加えて最終境界10,000件も監査する。
 8時間未満の見込み・通常範囲のGPU 1台として、今回の抽出指示に基づき起動する。
+
+## 本実行の開始
+
+2026-12-08 22:43 JST、実装commit `098992f` でバックグラウンド起動した。
+起動条件・ソースhash・入力manifest等は `launch.json`、今回の指示と範囲は
+`authorization.json` に記録。開始確認時の状態は `phase=extracting`。
+これは開始記録であり、全件の完了・品質確認は `job-status.json` と `verification.json` を正とする。
