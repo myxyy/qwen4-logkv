@@ -46,6 +46,9 @@ FFN・routerは更新しません。既定は通算1 epoch、時間制限なし�
 公開SFTから1万件を準備・抽出する実行条件は [1万件の特徴抽出](doc/extraction-10k-20261207.md)。
 次のQSA（layer 7）用の抽出条件と進捗確認は [layer 7の特徴抽出](doc/extraction-qsa7-20261208.md)。
 続くlayer 11の準備・実行条件は [layer 11の特徴抽出](doc/extraction-qsa11-20261208.md)。
+次層へ進む前の再計算・中間I/Oの調査と改善案は
+[特徴抽出の効率調査](doc/extraction-efficiency-20261208.md) を参照してください。
+複数QSAの一括抽出・ブロック境界からの再開は少数の実重みで一致を確認済みですが、CLIへの実装は未実施です。
 
 ```bash
 just weights  # 固定revisionの重み取得と全shardのSHA-256検証
