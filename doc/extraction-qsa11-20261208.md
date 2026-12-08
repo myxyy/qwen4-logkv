@@ -1,8 +1,9 @@
-# 次のQSA（layer 11）の教師特徴抽出準備（2026-12-08）
+# 次のQSA（layer 11）の教師特徴抽出（2026-12-08）
 
-ユーザーの次層の特徴抽出指示に基づき、3番目のQSA（0始まりlayer 11）を準備する。
-本実行は約8〜9時間を見込むため、AGENTS.mdの8時間以上の実験の事前確認に従い、
-実行時間の確認後に起動する。進捗・起動状態は下記job-status.jsonを正とする。
+ユーザーの次層の特徴抽出指示に基づき、3番目のQSA（0始まりlayer 11）を抽出する。
+約8〜9時間・GPU 0×1の条件について、ユーザーから
+「実行時間について承知しました。実行お願いします。」と明示的に承認を得た。
+この承認は今回の抽出に適用する。進捗・終了状態は下記job-status.jsonを正とする。
 
 ## 条件と所要時間
 
@@ -30,7 +31,7 @@ layer 3 manifestとの全例のtoken hash・元行番号・分割・ターン数
 
 ## 起動条件とログ
 
-本実行のコマンド（8時間以上の実行確認後にcoordinatorから起動）:
+本実行のコマンド（承認済み。coordinatorから起動）:
 
 ```bash
 cd /home/myxy/qwen4-logkv
@@ -49,6 +50,7 @@ coordinatorとログ: `/mnt/raid0/qwen4-logkv/logs/extract-qsa11-10k-20261208/`�
 - `extraction.log`: 本抽出の処理層・件数。
 - `verification.json`: 正常終了時の全件監査結果。
 - `launch.json`: 起動条件、commit、ソース・依存lock・入力のhash。
+- `authorization.json`: 今回の実行時間・GPU構成に対するユーザーの承認記録。
 
 既存出力先は上書きしない。抽出途中からの再開は未対応。
 `phase=completed` を全件検査まで完了した判定とする。
