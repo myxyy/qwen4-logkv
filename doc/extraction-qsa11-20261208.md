@@ -54,3 +54,35 @@ coordinatorとログ: `/mnt/raid0/qwen4-logkv/logs/extract-qsa11-10k-20261208/`�
 
 既存出力先は上書きしない。抽出途中からの再開は未対応。
 `phase=completed` を全件検査まで完了した判定とする。
+
+## 完了確認と蒸留コマンド
+
+全件監査まで正常終了（exit code 0）。実測34,925秒、約9時間42分で、準備時の8〜9時間の
+見積もりより長かった。次層の時間見積もりにはこの実測も反映する。
+全10,000ファイルのSHA-256・shape・有限値・BF16・来歴・前回と同じ入力/分割の検査に合格。
+train 9,498 / validation 502、17,123,000 tokens、特徴144,679,174,000 bytes。
+manifest SHA-256: `541dd745927908acb15ff140b0a06e4961a0c147f4242070607209e111e93990`。
+
+蒸留コマンド提示前に、manifestと監査結果のhash一致、全ファイルの存在・合計サイズ、
+現行モデルのconfig/weight index、入力原文のhash、incompleteマーカーがないことを再確認した。
+訓練開始時も訓練スクリプトが全特徴ファイルのhashを照合する。
+
+以下はユーザーが起動するlayer 11単層の新規訓練。対象層はcacheのmanifestから自動選択する。
+前回と同じFP32・学習率1e-5・相対MSE・chunk=4、1 epoch、時間制限なし。
+
+```bash
+cd /home/myxy/qwen4-logkv
+OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 CUDA_VISIBLE_DEVICES=0 \
+  ./scripts/uv.sh run --locked python scripts/run_distillation.py \
+  --run-name distill-qsa11-10k-20261208 \
+  --data /mnt/raid0/qwen4-logkv/datasets/qsa11-sft-10k-4096-20261208 \
+  --device cuda:0 --precision fp32 --num-epochs 1 \
+  --learning-rate 1e-5 --eval-every 500 --save-every 100 --max-checkpoints 2
+
+just save-and-exit distill-qsa11-10k-20261208
+just tensorboard
+```
+
+途中からの再開は訓練コマンドに `--resume latest` を追加する。
+新規起動時には過去のlayer 3/7のrunやcheckpointを再開元に指定しない。
+コマンド提示時点で上記run名は未使用であり、こちらから訓練は起動していない。
