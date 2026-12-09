@@ -88,6 +88,7 @@ TensorBoardログは `logs/RUN_NAME/tensorboard/`、checkpointは `checkpoints/R
 結果と検証範囲は [2026-12-08の検証記録](doc/stage1-validation-20261208.md) を参照してください。
 layer 7とlayer 3＋7の同時置換については [第2 QSAの検証記録](doc/stage2-validation-20261208.md) を参照してください。
 layer 11とlayer 3＋7＋11の同時置換については [第3 QSAの検証記録](doc/stage3-validation-20261208.md) を参照してください。
+layer 15とlayer 3＋7＋11＋15の同時置換については [第4 QSAの検証記録](doc/stage4-validation-20261209.md) を参照してください。
 
 ```bash
 CUDA_VISIBLE_DEVICES=0 ./scripts/uv.sh run --locked python scripts/validate_full_model.py \
