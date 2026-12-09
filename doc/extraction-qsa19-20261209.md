@@ -48,3 +48,9 @@ coordinatorから実行する。同じ出力先へ二重起動しない。
 特徴の保存先は出力先の `layer-0019/`、次回用状態は `boundaries/after-0019/`。
 完了後の訓練では `--data` に `layer-0019/` まで指定する。訓練は自動起動しない。
 中間状態の保存・再開仕様は[層グループ抽出](extraction-grouped-20261208.md)を参照。
+
+## 開始記録
+
+2026-12-09 11:53 JST、commit `556349c` の条件でバックグラウンド起動した。
+起動確認時の状態は `phase=extracting`。最初に再開元の全状態を検査する。
+全件の完了判定は `job-status.json` と `verification.json` を参照する。
