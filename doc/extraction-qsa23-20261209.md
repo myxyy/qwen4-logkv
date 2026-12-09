@@ -55,3 +55,11 @@ IDEで以前のlayer 15の`job-status.json`を見ている場合は、今回の�
 
 特徴: `/mnt/raid0/qwen4-logkv/datasets/qsa23-grouped-10k-4096-20261209/layer-0023/`。
 次回用状態: 同じ出力rootの`boundaries/after-0023/`。次のlayer 27抽出はlayer 24から再開できる。
+
+## 開始記録
+
+2026-12-09 19:25 JST、commit `787fac7` の条件でバックグラウンド起動した。
+GPU 0×1、coordinator PID 1095476、抽出launcher PID 1095478。
+起動後の生存と `phase=extracting` を確認し、再開元の境界検査が100/10,000件まで進んだ。
+初期検査中はGPUのモデル計算が始まっていなくても正常。全件検査の後にlayer 20〜23へ進む。
+完了の判定は `job-status.json` の `phase=completed` と `verification.json` を参照する。
