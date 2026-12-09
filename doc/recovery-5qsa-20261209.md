@@ -78,3 +78,15 @@ OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 CUDA_VISIBLE_DEVICES=0 \
 `just save-and-exit recovery-5qsa-32step-20261209-a` で止めた場合は自動評価を実行しない。
 TensorBoardは `just tensorboard`（0.0.0.0:6006）。主なタグは `loss/logit_kl`、
 `validation/logit_kl`、`grad/layer_*`、`optim/grad_norm`、GPU peak、step秒数。
+
+実装commit: `08e1158`。preflightは学習・検証・保存まで184.45秒で正常完了。
+本runは起動済み。実際の32件は計12,001 tokens、1ターン31件＋2ターン1件。
+128件全体は1ターン127件＋2ターン1件、heldout16件はすべて1ターン。
+長期マルチターン改善を結論づける実験ではない。
+
+実行状況: `logs/recovery-5qsa-32step-20261209-a/status.json`。
+同ディレクトリの`launch.json`に全コマンド、`run_job.py`に訓練→評価の実行手順を保存。
+訓練ログは`training.log`、標準出力は`train-console.log`。
+終了時の検証出力は`logs/recovery-5qsa-validation-20261209-a/`。
+`summarize.py`は32 step・有限値・非ゼロ勾配・checkpoint hash・split非重複を監査し、
+補正前の入力/logit指標/生成tokenが第5 QSA検証を再現したか照合する。
