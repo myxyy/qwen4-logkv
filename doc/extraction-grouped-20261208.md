@@ -100,3 +100,43 @@ bitwise一致。全256特徴ファイルとlayer 15の全64ブロック状態を
 起動条件・ソースhash・入力manifest等は `launch.json`、今回の指示と範囲は
 `authorization.json` に記録。開始確認時の状態は `phase=extracting`。
 これは開始記録であり、全件の完了・品質確認は `job-status.json` と `verification.json` を正とする。
+
+## 完了確認とlayer 15の蒸留（2026-12-09）
+
+2026-12-09 04:14 JSTに全件監査まで正常終了（exit code 0）。
+抽出本体は18,255秒（約5時間4分）、監査等を含む全体は19,826秒（約5時間30分）。
+準備時の6〜7時間の見積もりより短く完了した。最大allocated VRAMは約15.49 GiB。
+改修前のlayer 15は実行していないため、旧方式との同条件での速度比較ではない。
+
+- 特徴10,000件と最終ブロック状態10,000件のhash・shape・有限値・BF16等を監査済み。
+- train 9,498 / validation 502、17,123,000 tokens、最小68・最大4095 token。
+- 特徴144,679,174,000 bytes、再開用状態280,698,947,152 bytes。
+- 特徴manifest SHA-256: `c9faaa86a2f97765c584f57bdb9092f38a8a43e687fecd94f5b0266548ec56b5`。
+- 境界manifest SHA-256: `c4c9a3f6959cc94f83e75814e754da34ce31c073bf5aa8e9dd6d3656dd0a9cec`。
+
+蒸留コマンド提示前に、監査結果とのmanifest hash一致、全20,000ファイルの存在・サイズ、
+現在の入力・model config/weight index・ソース・uv.lockのhash、不完全マーカーがないこと、
+過去のlayer 3 cacheと同じtoken・split・来歴であることを再確認した。
+結果はログディレクトリの `pretrain-check-20261209.json`。
+全tensorの再読み込み監査は繰り返していない。訓練開始時にも全特徴のhashを照合する。
+
+以下はユーザーが起動する新規訓練。対象層はmanifestから自動選択される。
+前回と同じFP32・学習率1e-5・relative MSE・chunk=4、1 epoch、時間制限なし。
+今回のキャッシュは固定された元教師の状態であり、前の層のcheckpointは再開元に指定しない。
+
+```bash
+cd /home/myxy/qwen4-logkv
+OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 CUDA_VISIBLE_DEVICES=0 \
+  ./scripts/uv.sh run --locked python scripts/run_distillation.py \
+  --run-name distill-qsa15-10k-20261209 \
+  --data /mnt/raid0/qwen4-logkv/datasets/qsa15-grouped-10k-4096-20261208/layer-0015 \
+  --device cuda:0 --precision fp32 --num-epochs 1 \
+  --learning-rate 1e-5 --eval-every 500 --save-every 100 --max-checkpoints 2
+
+just save-and-exit distill-qsa15-10k-20261209
+just tensorboard
+```
+
+途中からの再開は訓練コマンドに `--resume latest` を追加する。
+コマンド提示時点でrun名は未使用、GPUは全台空きで、こちらから訓練は起動していない。
+今後の教師抽出は保存済み `boundaries/after-0015` を指定すればlayer 16から続行できる。

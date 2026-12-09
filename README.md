@@ -50,6 +50,7 @@ FFN・routerは更新しません。既定は通算1 epoch、時間制限なし�
 [特徴抽出の効率調査](doc/extraction-efficiency-20261208.md) を参照してください。
 複数QSAの一括抽出・ブロック境界からの再開・数層のGPU内処理を実装しました。
 新CLIとlayer 15の抽出条件は [層グループ単位の特徴抽出](doc/extraction-grouped-20261208.md) を参照してください。
+layer 15の1万件抽出と全件監査は約5時間30分で完了。同文書に完了結果と蒸留コマンドを記録しています。
 
 ```bash
 just weights  # 固定revisionの重み取得と全shardのSHA-256検証
