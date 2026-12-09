@@ -100,7 +100,8 @@ class InferenceState:
 
 class FullTextInference(nn.Module):
     def __init__(self, snapshot, *, layer=3, device='cuda:0', dtype=torch.float32,
-                 expert_cache_gib=6, checkpoint=None, progress=None, previous_checkpoints=None):
+                 expert_cache_gib=6, checkpoint=None, progress=None, previous_checkpoints=None,
+                 recovery_checkpoint=None):
         super().__init__()
         self.reader = reader = WeightReader(snapshot)
         reader.check_layer(layer)
@@ -163,6 +164,33 @@ class FullTextInference(nn.Module):
             if attention is not None:
                 attention.register_forward_hook(self._attention_hook)
         self.requires_grad_(False).eval()
+        self.recovered = nn.ModuleDict()
+        self.recovery_metadata = None
+        if recovery_checkpoint is not None:
+            self.load_recovery(recovery_checkpoint)
+
+    def load_recovery(self, path):
+        """Load a separate joint checkpoint while preserving all comparison modes."""
+        import copy
+        meta = json.loads((path / 'complete.json').read_text())
+        sig = meta['signature']
+        expected = {int(k): v['sha256'] for k, v in self.previous_metadata.items()}
+        if self.checkpoint_metadata is not None:
+            expected[self.layer] = self.checkpoint_metadata['sha256']
+        actual = {s['layer']: s['sha256'] for s in sig.get('initial_checkpoints', [])}
+        if (sig.get('stage') != 'joint-logit-kl-v1' or sig['revision'] != self.reader.snapshot.name
+                or actual != expected or sorted(sig['layers']) != sorted(expected)
+                or _hash(path / 'state.pt') != meta['sha256']):
+            raise ValueError('Recovery checkpoint provenance mismatch')
+        originals = {**dict(self.previous_distilled.items()), str(self.layer): self.distilled}
+        recovered = nn.ModuleDict({k: ConvertedAttention(copy.deepcopy(v.adapter), int(k))
+                                   for k, v in originals.items()})
+        adapters = nn.ModuleDict({k: v.adapter for k, v in recovered.items()})
+        state = torch.load(path / 'state.pt', map_location='cpu', weights_only=True)
+        adapters.load_state_dict(state['model'], strict=True)
+        self.recovered = recovered.requires_grad_(False).eval()
+        self.recovered[str(self.layer)].register_forward_hook(self._attention_hook)
+        self.recovery_metadata = meta
 
     def _read_checkpoint(self, path, layer):
         meta = json.loads((path / 'complete.json').read_text())
@@ -189,11 +217,13 @@ class FullTextInference(nn.Module):
         options = {'base': self.native_attention, 'untrained': self.untrained, 'distilled': self.distilled}
         if self.previous_native:
             options.update(previous=self.native_attention, combined=self.distilled)
+        if self.recovered:
+            options['recovered'] = self.recovered[str(self.layer)]
         if mode not in options or options[mode] is None:
             raise ValueError('Unavailable model mode')
         self.layers[self.layer].self_attn = options[mode]
         for index, native in self.previous_native.items():
-            self.layers[int(index)].self_attn = (
+            self.layers[int(index)].self_attn = (self.recovered[index] if mode == 'recovered' else
                 self.previous_distilled[index] if mode in ('previous', 'combined') else native)
         self.mode = mode
 

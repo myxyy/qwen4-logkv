@@ -9,8 +9,10 @@
 - Isolated QSA-to-LogKV projection conversion and stage-1 local attention distillation
   are implemented; see doc/stage1-distillation-20261207.md. Selected-QSA full-model
   evaluation uses full_inference.py and scripts/validate_full_model.py; frozen experts
-  are CPU-backed with a bounded GPU cache. All-QSA conversion and student-routing
-  fine-tuning remain pending. Keep short smoke quality separate from long-context validation.
+  are CPU-backed with a bounded GPU cache. Joint recovery of selected QSAs is implemented
+  in recovery.py/train_recovery.py (FP32, frozen-expert input VJP, native student routing);
+  see doc/recovery-5qsa-20261209.md. All-QSA conversion remains pending.
+  Keep short smoke quality separate from long-context validation.
   The evaluator infers the target layer from the feature manifest; --previous-checkpoint
   adds earlier-only and combined trained-QSA comparisons with isolated cache states.
   Retain 30 Gated DeltaNet layers and compare one QSA replacement first.

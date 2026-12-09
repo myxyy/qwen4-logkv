@@ -21,6 +21,8 @@ def main():
     p.add_argument('--checkpoint', type=Path, required=True)
     p.add_argument('--previous-checkpoint', type=Path, action='append', default=[],
                    help='earlier trained QSA; adds previous-only and combined comparisons')
+    p.add_argument('--recovery-checkpoint', type=Path,
+                   help='joint checkpoint; compares native, combined initial and recovered')
     p.add_argument('--data', type=Path, required=True)
     p.add_argument('--output', type=Path, required=True)
     p.add_argument('--device', default='cuda:0')
@@ -68,8 +70,12 @@ def main():
     tokenizer = AutoTokenizer.from_pretrained(settings.model_path, local_files_only=True, trust_remote_code=True)
     engine = FullTextInference(settings.model_path, checkpoint=args.checkpoint, layer=manifest['layer'],
         previous_checkpoints=args.previous_checkpoint,
+        recovery_checkpoint=args.recovery_checkpoint,
         device=args.device, expert_cache_gib=args.expert_cache_gib, progress=emit)
     modes = ['base', 'untrained', 'distilled'] + (['previous', 'combined'] if args.previous_checkpoint else [])
+    if args.recovery_checkpoint:
+        modes = ['base', 'combined' if args.previous_checkpoint else 'distilled', 'recovered']
+        _json(args.output / 'recovery-checkpoint.json', engine.recovery_metadata)
     _json(args.output / 'checkpoint.json', engine.checkpoint_metadata)
     _json(args.output / 'previous-checkpoints.json', engine.previous_metadata)
     emit({'event': 'loaded', 'allocated_gib': torch.cuda.memory_allocated(args.device) / 2**30})
