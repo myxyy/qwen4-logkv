@@ -52,6 +52,7 @@ FFN・routerは更新しません。既定は通算1 epoch、時間制限なし�
 新CLIとlayer 15の抽出条件は [層グループ単位の特徴抽出](doc/extraction-grouped-20261208.md) を参照してください。
 layer 15の1万件抽出と全件監査は約5時間30分で完了。同文書に完了結果と蒸留コマンドを記録しています。
 次のlayer 19は保存済み状態から続行します。[layer 19の抽出条件・進捗確認](doc/extraction-qsa19-20261209.md)を参照してください。
+layer 19も全件監査まで約2時間24分で完了し、同文書に蒸留コマンドを追記しました。
 
 ```bash
 just weights  # 固定revisionの重み取得と全shardのSHA-256検証
