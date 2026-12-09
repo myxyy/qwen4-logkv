@@ -90,3 +90,9 @@ TensorBoardは `just tensorboard`（0.0.0.0:6006）。主なタグは `loss/logi
 終了時の検証出力は`logs/recovery-5qsa-validation-20261209-a/`。
 `summarize.py`は32 step・有限値・非ゼロ勾配・checkpoint hash・split非重複を監査し、
 補正前の入力/logit指標/生成tokenが第5 QSA検証を再現したか照合する。
+
+自動集計worker `collect_results.py` も起動済み。`collection-status.json`に待機・監査・
+完了/失敗を記録する。訓練と評価が両方正常終了した場合のみ`summarize.py`を実行し、
+`analysis-summary.json`と`results.md`を同じrunログディレクトリへ保存する。
+後者は自動集計であり、生成文の自然さ・内容の正しさは未判定と明記する。
+保存停止時や訓練/評価失敗時は成功扱いで集計しない。
