@@ -1,7 +1,7 @@
 # 最後のQSA（layer 39）の教師特徴抽出（2026-12-10）
 
-**準備完了**: 再開元の事前検査、64件の実重みsmokeと特徴・境界の監査が完了。
-次に1万件の抽出と終了後の全件監査を起動する。
+**実行中**: 再開元の事前検査、64件の実重みsmokeと特徴・境界の監査を通過し、
+2026-12-10 23:42:57 JSTに1万件の抽出と終了後の全件監査を起動した。
 
 [layer 35の蒸留・検証](stage9-validation-20261210.md)完了後、ユーザーの指示で
 最後のlayer 39の教師特徴を抽出する。保存済みの元教師のlayer 35ブロック出力から
@@ -69,3 +69,11 @@ tail -f /mnt/raid0/qwen4-logkv/logs/extract-qsa39-10k-20261210/extraction.log
 特徴: `/mnt/raid0/qwen4-logkv/datasets/qsa39-grouped-10k-4096-20261210/layer-0039/`。
 最終ブロック状態: 同じ出力rootの`boundaries/after-0039/`。
 従来と同じく最終境界も保存し、特徴と併せて全件監査する。
+
+## 開始記録
+
+2026-12-10 23:42:57 JST、commit `d452fc6` の条件で起動。
+GPU 0×1、coordinator PID 2543261、抽出launcher PID 2543263。
+プロセスの生存と`phase=extracting`、再開元の境界検査が250/10,000件まで進んだことを確認した。
+抽出後に特徴・最終境界の全件監査を自動実行する。
+`job-status.json`の`phase=completed`と`verification.json`をもって正常完了とする。
