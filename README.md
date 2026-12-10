@@ -107,6 +107,7 @@ layer 15とlayer 3＋7＋11＋15の同時置換については [第4 QSAの検�
 layer 19と5 QSAの同時置換については [第5 QSAの検証記録](doc/stage5-validation-20261209.md) を参照してください。
 layer 23と6 QSAの同時置換については [第6 QSAの検証記録](doc/stage6-validation-20261210.md) を参照してください。
 layer 27と7 QSAの同時置換については [第7 QSAの検証記録](doc/stage7-validation-20261210.md) を参照してください。
+layer 31と8 QSAの同時置換については [第8 QSAの検証記録](doc/stage8-validation-20261210.md) を参照してください。
 
 ```bash
 CUDA_VISIBLE_DEVICES=0 ./scripts/uv.sh run --locked python scripts/validate_full_model.py \
