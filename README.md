@@ -111,6 +111,10 @@ layer 19と5 QSAの同時置換については [第5 QSAの検証記録](doc/sta
 layer 23と6 QSAの同時置換については [第6 QSAの検証記録](doc/stage6-validation-20261210.md) を参照してください。
 layer 27と7 QSAの同時置換については [第7 QSAの検証記録](doc/stage7-validation-20261210.md) を参照してください。
 layer 31と8 QSAの同時置換については [第8 QSAの検証記録](doc/stage8-validation-20261210.md) を参照してください。
+layer 35と9 QSAの同時置換については [第9 QSAの検証記録](doc/stage9-validation-20261210.md) を参照してください。
+単層の相対MSEは74.72%低下しましたが、9層構成のKLは8層より短文平均で22.55%、
+3,929 token入力で41.39%増加しました。9層の短い4応答に同語連打・英語混入はなく、
+残るQSAはlayer 39です。長期品質の確認はこれからです。
 
 ```bash
 CUDA_VISIBLE_DEVICES=0 ./scripts/uv.sh run --locked python scripts/validate_full_model.py \
