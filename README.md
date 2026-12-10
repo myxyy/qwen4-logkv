@@ -66,6 +66,8 @@ layer 27も全件監査まで約2時間24分で完了し、同文書に蒸留コ
 続く第8 QSA（layer 31）は保存済みlayer 27状態から抽出します。
 [layer 31の抽出条件・進捗確認](doc/extraction-qsa31-20261210.md)を参照してください。
 layer 31も全件監査まで約2時間28分で完了し、同文書に蒸留コマンドを追記しました。
+続く第9 QSA（layer 35）は保存済みlayer 31状態から抽出します。
+[layer 35の抽出条件・進捗確認](doc/extraction-qsa35-20261210.md)を参照してください。
 
 ```bash
 just weights  # 固定revisionの重み取得と全shardのSHA-256検証
