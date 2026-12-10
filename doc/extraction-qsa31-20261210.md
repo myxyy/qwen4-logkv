@@ -1,7 +1,7 @@
 # 第8 QSA（layer 31）の教師特徴抽出（2026-12-10）
 
-**実行中**: 2026-12-10 14:39 JSTにバックグラウンド起動した。
-最新状態は下記ログ内の`job-status.json`を参照する。
+**完了**: 2026-12-10 17:07 JSTに特徴・境界各1万件の全件監査まで正常終了。
+末尾に新規run `distill-qsa31-10k-20261210` の蒸留コマンドを記載する。
 
 [layer 27の蒸留・検証](stage7-validation-20261210.md)完了後、ユーザーの指示で
 次のlayer 31の教師特徴を抽出する。保存済みの元教師のlayer 27ブロック出力を使い、
@@ -75,3 +75,50 @@ GPU 0×1、coordinator PID 2083048、抽出launcher PID 2083050。
 両プロセスの生存と`phase=extracting`を確認した。
 抽出後に特徴・最終境界の全件監査を自動実行する。
 `job-status.json`の`phase=completed`と`verification.json`をもって正常完了とする。
+
+## 完了確認と蒸留コマンド
+
+2026-12-10 17:07 JST、全件監査まで正常終了（exit code 0）。
+再開元の検査を含む抽出本体は7,232.95秒、終了後監査を含む全体は8,856.85秒
+（約2時間28分）。最大allocated VRAMは9.115 GiB。
+特徴・最終境界の各10,000件がSHA-256・shape・有限値・BF16・来歴の監査を通過した。
+train 9,498 / validation 502、17,123,000 tokens、最大4095 tokenを保持し、
+元のlayer 27境界manifestも変更されていない。
+
+- 特徴: 144,679,174,000 bytes。
+  manifest SHA-256: `f7f7a510d083424e12784817778c54c29db9813841927ec3d6ed4af445be0be2`。
+- 次回用境界: 280,698,947,152 bytes。
+  manifest SHA-256: `4e6a8b9cff5a996d7a6d6285104db403314fcda4547a619fc886cbc6b59e14d6`。
+
+コマンド提示時にも完了マーカー・manifest hash、全20,000ファイルの存在/サイズ、
+入力・モデル・コード・lockのhash、依存/native実装の一致を再確認。
+layer 3 cacheとのtoken・split・来歴一致と訓練CLIの引数解釈も確認した。
+結果はログ内の`pretrain-check-20261210.json`。完了時の全tensor検査は繰り返していない。
+訓練開始時には全特徴のhashを再検査するため、最初は`verify_cache`の表示が続く。
+
+新規run `distill-qsa31-10k-20261210` は未使用、確認時点でGPU 0も空き。
+以下はユーザーが起動するlayer 31単層の蒸留。前回と同じFP32、学習率1e-5、
+relative MSE、chunk=4、1 epoch、時間制限なし。1 epochは9,498 optimizer steps。
+対象層はデータmanifestから選択し、固定モデルのlayer 31から初期化する。
+他層や共同補正のcheckpointは指定しない。こちらから訓練は起動していない。
+
+```bash
+cd /home/myxy/qwen4-logkv
+OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 CUDA_VISIBLE_DEVICES=0 \
+  ./scripts/uv.sh run --locked python scripts/run_distillation.py \
+  --run-name distill-qsa31-10k-20261210 \
+  --data /mnt/raid0/qwen4-logkv/datasets/qsa31-grouped-10k-4096-20261210/layer-0031 \
+  --device cuda:0 --precision fp32 --num-epochs 1 \
+  --learning-rate 1e-5 --eval-every 500 --save-every 100 --max-checkpoints 2
+```
+
+停止・監視:
+
+```bash
+just save-and-exit distill-qsa31-10k-20261210
+just tensorboard
+```
+
+再開は同じ訓練コマンドへ`--resume latest`を追加する。最新2 checkpointを保持する。
+TensorBoardは`0.0.0.0:6006`で待ち受ける。
+次のlayer 35抽出には保存済み`boundaries/after-0031`を利用し、layer 32から続行できる。
