@@ -60,6 +60,8 @@ layer 19も全件監査まで約2時間24分で完了し、同文書に蒸留コ
 次の第6 QSA（layer 23）は保存済みlayer 19状態から続行します。
 [layer 23の抽出条件・進捗確認](doc/extraction-qsa23-20261209.md)を参照してください。
 layer 23も全件監査まで約2時間25分で完了し、同文書に蒸留コマンドを追記しました。
+続く第7 QSA（layer 27）は保存済みlayer 23状態から抽出します。
+[layer 27の抽出条件・進捗確認](doc/extraction-qsa27-20261210.md)を参照してください。
 
 ```bash
 just weights  # 固定revisionの重み取得と全shardのSHA-256検証
