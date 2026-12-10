@@ -1,5 +1,8 @@
 # 第8 QSA（layer 31）の教師特徴抽出（2026-12-10）
 
+**実行中**: 2026-12-10 14:39 JSTにバックグラウンド起動した。
+最新状態は下記ログ内の`job-status.json`を参照する。
+
 [layer 27の蒸留・検証](stage7-validation-20261210.md)完了後、ユーザーの指示で
 次のlayer 31の教師特徴を抽出する。保存済みの元教師のlayer 27ブロック出力を使い、
 layer 28〜31だけを計算する。今回の対象はlayer 31のみで、残りは35/39。
@@ -64,3 +67,11 @@ tail -f /mnt/raid0/qwen4-logkv/logs/extract-qsa31-10k-20261210/extraction.log
 特徴: `/mnt/raid0/qwen4-logkv/datasets/qsa31-grouped-10k-4096-20261210/layer-0031/`。
 次回用状態: 同じ出力rootの`boundaries/after-0031/`。
 次のlayer 35抽出ではlayer 32から再開できる。
+
+## 開始記録
+
+2026-12-10 14:39 JST、commit `9849a56` の条件で起動。
+GPU 0×1、coordinator PID 2083048、抽出launcher PID 2083050。
+両プロセスの生存と`phase=extracting`を確認した。
+抽出後に特徴・最終境界の全件監査を自動実行する。
+`job-status.json`の`phase=completed`と`verification.json`をもって正常完了とする。
