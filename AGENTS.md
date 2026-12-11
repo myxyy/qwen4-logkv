@@ -11,7 +11,10 @@
   evaluation uses full_inference.py and scripts/validate_full_model.py; frozen experts
   are CPU-backed with a bounded GPU cache. Joint recovery of selected QSAs is implemented
   in recovery.py/train_recovery.py (FP32, frozen-expert input VJP, native student routing);
-  see doc/recovery-5qsa-20261209.md. All-QSA conversion remains pending.
+  see doc/recovery-5qsa-20261209.md. Local distillation of all 10 QSAs and matched
+  short full-model evaluation are complete; see doc/stage10-validation-20261211.md.
+  Combined quality remains degraded (arithmetic/order errors and language mixing);
+  long-context stability remains unverified.
   Keep short smoke quality separate from long-context validation.
   The evaluator infers the target layer from the feature manifest; --previous-checkpoint
   adds earlier-only and combined trained-QSA comparisons with isolated cache states.
