@@ -1,7 +1,9 @@
 # 全10 QSAの補正比較: 最終層のみ / 全層（2026-12-11）
 
-**準備中**: ユーザーの指示でA/B双方の訓練を準備する。CPU検証233件が通過。
-実重みで最長会話のVRAM・時間を測り、本runの学習量と所要時間を確定する。
+**起動準備完了**: ユーザーの指示でA/B双方を実行する。CPU検証233件、
+実重みの長文1 step・検証・保存・重み監査が両条件で通過した。
+GPU 0×1でA→A評価→B→B評価の順に実行する。各64 step・90,440 tokens、
+同じ64会話を1 epoch。評価込み合計6〜7時間程度の見積もりで、時間上限は設定しない。
 
 ## 比較条件
 
@@ -52,8 +54,92 @@ OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 CUDA_VISIBLE_DEVICES='' \
 
 資源検査用データは上記の最長学習会話（source行7688、4,058 tokens）と
 最長検証会話（行9805、4,044 tokens）。全体と別のmanifest/runを使う。
-両条件ともGPU 0×1、expert cache 2 GiBで1 step＋検証・保存を行う予定。
+両条件ともGPU 0×1、expert cache 2 GiBで1 step＋検証・保存が完了した。
 開始前に全GPUの空きとRAID空き約1.1 TiBを確認した。
-本runの規模は資源検査後に確定する。
+
+| 条件 | 更新parameter数 | 4,058 tokenの訓練step | peak allocated VRAM | 検証・保存を含むプロセス時間 |
+|---|---:|---:|---:|---:|
+| A: layer 39だけ | 27,262,976 | 94.23秒 | 14.91 GiB | 203.87秒 |
+| B: 全10層 | 272,629,760 | 157.66秒 | 19.37 GiB | 275.53秒 |
+
+両条件の更新前の同一train会話KLは0.4875894263で一致。
+Aは4 tensorのみ更新・56 tensor不変、Bは40 tensor更新・20 tensor不変を確認した。
+凍結したnormと前段adapterは元checkpointと完全一致。全optimizer stateは有限値。
+preflightの1件の検証値は資源動作確認用で、条件の優劣の判断には用いない。
+
+時間の見積もりは、全64 stepを最長会話と同じ時間で計算した約4.48時間に、
+16会話の初期/32/64 step検証、固定入力・生成比較、ロード/監査を加算したもの。
+検証教師logitsは初回のみ計算し、同run内でhashを検査して再利用する。
+実際の訓練平均長は1,413 tokensなので、終了が早まる可能性がある。
+CPU/GPUやストレージの競合がないことを前提とし、2条件は順次実行する。
+
+## 本runと評価
+
+| 条件 | run-name | 更新層 |
+|---|---|---|
+| A | `recovery-10qsa-last-64step-20261211-a` | 39 |
+| B | `recovery-10qsa-all-64step-20261211-a` | 3,7,11,15,19,23,27,31,35,39 |
+
+共通指定は `--num-epochs 1 --max-steps 64 --learning-rate 1e-6 --seed 42`
+`--eval-every 32 --save-every 16 --max-checkpoints 2 --expert-cache-gib 2`。
+初期検証を省略しない。訓練shuffle順と各会話の32 loss位置も一致させる。
+保存対象はどちらも全10 adapterで、Aの保存物にも凍結した前段9層を含む。
+FFN/router等は凍結し、hidden MSEやrouter教師強制は追加しない。
+
+各runの終了後は以下を自動実行する。
+
+1. 64 step/90,440 tokens、データ順、checkpoint SHA-256、有限値、凍結・更新箇所の監査。
+2. 未学習16会話の全体・長さ区分・single/multi-turn別KLの集計。
+3. 既存と同じ短文4入力＋3,929 tokenのマルチターン入力で、
+   元モデル/補正前10層/補正後を比較。KL・top-1一致・router入力/割当を記録。
+4. 算術・JSON順序・2ターンの短い対話をgreedy、reasoning off、最大96 tokensで生成。
+   元モデル/補正前の入力・出力token IDsが既存結果と一致することも監査。
+
+訓練データに上記固定評価5会話の混入はない。検証16会話と固定評価の間には
+source行6338の1件が重なるので、両評価集合を完全に独立とは扱わない。
+生成内容の詳細な人手評価は完了後に行う。短い生成比較は長期対話の安定性を保証しない。
+
+## 操作と成果物
+
+同マシン上の実行手順はRAID内の `run_jobs.py` と `plan.json` に保存する。
+planには両条件の完全な訓練/監査/評価コマンド、元checkpoint一覧、コード・データhashを記録。
+コードやデータが変わった場合は起動/続行を拒否する。
+
+```bash
+cd /home/myxy/qwen4-logkv
+# 初回起動（実行中に重複起動しない）
+OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 CUDA_VISIBLE_DEVICES=0 \
+  ./scripts/uv.sh run --locked python \
+  /mnt/raid0/qwen4-logkv/logs/recovery-10qsa-ab-20261211/run_jobs.py
+
+# 訓練中の条件を保存して終了。後続の条件と終了時評価も開始しない。
+just save-and-exit
+# 保存完了後に、同じ状態から比較全体を続行する
+OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 CUDA_VISIBLE_DEVICES=0 \
+  ./scripts/uv.sh run --locked python \
+  /mnt/raid0/qwen4-logkv/logs/recovery-10qsa-ab-20261211/run_jobs.py --resume
+
+just tensorboard  # 0.0.0.0:6006
+cat /mnt/raid0/qwen4-logkv/logs/recovery-10qsa-ab-20261211/job-status.json
+tail -f /mnt/raid0/qwen4-logkv/logs/recovery-10qsa-last-64step-20261211-a/training.log
+```
+
+再開は未完の訓練に `--resume latest` を追加し、既に終了した条件は再訓練しない。
+独立した評価の途中で異常終了した場合は部分成果物を保存して停止し、確認なしに上書きしない。
+キューの多重起動防止と、save-and-exitで後続条件を開始しないことも確認した。
+
+`logs/recovery-10qsa-ab-20261211/` 内:
+
+- `job-status.json`, `job-events.jsonl`, `driver.log`: 現在の段階・PID・履歴。
+- `plan.json`, `initial-checkpoints.json`: 全条件・コマンド・来歴。
+- `preflight-results.json`, `preflight-{last,all}-audit.json`: 資源測定・実重み監査。
+- `{last,all}-training.log`, `{last,all}-training-audit.json`: 各訓練のコンソール/監査。
+- `{last,all}-evaluation.log`: 固定入力・生成比較のコンソール。
+- `comparison-summary.json`: 両条件が正常終了して監査を通過したときに作成する比較集計。
+
+評価の詳細出力は `logs/recovery-10qsa-{last,all}-validation-20261211-a/`。
+TensorBoardは各runの `logs/RUN_NAME/tensorboard/`。
+訓練共通ログの `validation/logit_kl`、`loss/logit_kl`、層ごとの `grad/layer_*`、
+`memory/gpu/peak_allocated_gib`、`performance/step_seconds` を確認できる。
 
 実験のログ・手順・見積もりは `logs/recovery-10qsa-ab-20261211/` に保存する。
