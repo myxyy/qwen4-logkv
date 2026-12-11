@@ -1,9 +1,10 @@
 """Text-only, batch-one evaluation of native Qwen4 with selected LogKV QSAs.
 
-Inference only. Frozen experts stay CPU-backed; selected expert weights are
-copied to the execution device. Uses native residual/PLE/DeltaNet/router modules.
+Inference only. Experts can reside with their assigned GPU layer or use a bounded
+CPU-backed weight cache. Uses native residual/PLE/DeltaNet/router modules.
 """
 from collections import OrderedDict
+from contextlib import nullcontext
 import copy
 from dataclasses import dataclass
 import json
@@ -17,6 +18,7 @@ from transformers.models.qwen4_moe.modeling_qwen4_moe import (
 )
 
 from .qwen_attention import QwenLogKVAttention
+from .inference_placement import parse_devices, plan_layers
 from .training_runtime import _hash
 from .weights import PREFIX, WeightReader
 
@@ -106,7 +108,8 @@ class InferenceState:
 class FullTextInference(nn.Module):
     def __init__(self, snapshot, *, layer=3, device='cuda:0', dtype=torch.float32,
                  expert_cache_gib=6, checkpoint=None, progress=None, previous_checkpoints=None,
-                 recovery_checkpoint=None, single_mode=None):
+                 recovery_checkpoint=None, single_mode=None, devices=None,
+                 expert_placement='offload', memory_reserve_gib=1.):
         super().__init__()
         if single_mode not in (None, 'base', 'initial', 'recovered'):
             raise ValueError('Single model mode must be base, initial, or recovered')
@@ -114,22 +117,66 @@ class FullTextInference(nn.Module):
         self.reader = reader = WeightReader(snapshot)
         reader.check_layer(layer)
         self.config, self.layer = reader.config, layer
-        self.device, self.dtype = torch.device(device), dtype
+        names = parse_devices(','.join(map(str, devices)) if devices is not None else str(device))
+        self.devices = [torch.device(name) for name in names]
+        self.device, self.output_device, self.dtype = self.devices[0], self.devices[-1], dtype
+        if (len(names) > 1 or expert_placement != 'offload') and single_mode is None:
+            raise ValueError('Model partitioning/resident experts require a single model mode')
+        if memory_reserve_gib < 0 or expert_placement not in ('auto', 'resident', 'offload'):
+            raise ValueError('Invalid expert placement or memory reserve')
+        for target in self.devices:
+            if target.type == 'cuda' and (not torch.cuda.is_available() or target.index >= torch.cuda.device_count()):
+                raise ValueError(f'Unavailable CUDA device: {target}')
+            if target.type == 'cuda' and dtype == torch.bfloat16:
+                with torch.cuda.device(target):
+                    if not torch.cuda.is_bf16_supported():
+                        raise ValueError(f'BF16 is not supported on {target}')
         self.trace = None
         self.mode = single_mode or 'base'
         specifications, recovered_weights = {}, None
         if single_mode is not None:
             specifications, recovered_weights = self._single_model_sources(
                 checkpoint, previous_checkpoints, recovery_checkpoint)
-        self.weight_cache = ExpertWeightCache(int(expert_cache_gib * 2**30))
-        self.embedding_weight = reader.tensor(PREFIX + 'embed_tokens.weight')
+        self.layer_devices = [self.device] * self.config.num_hidden_layers
+        self.resident_layers = set()
+        self.placement = None
+        self.embedding_on_device = len(names) > 1 or expert_placement != 'offload'
+        cache_limits = {name: int(expert_cache_gib * 2**30) for name in names}
+        if single_mode is not None:
+            sizes = reader.inference_sizes(dtype, specifications)
+            if not self.embedding_on_device:
+                sizes['front_bytes'] = 0
+            cpu_budget = sum(sizes['dense_bytes']) + sum(sizes['expert_bytes']) + sizes['front_bytes'] + sizes['tail_bytes'] + cache_limits[names[0]] + 1
+            capacities = [int(torch.cuda.mem_get_info(target)[0] - memory_reserve_gib * 2**30)
+                          if target.type == 'cuda' else cpu_budget for target in self.devices]
+            self.placement = plan_layers(**sizes, capacities=capacities,
+                cache_bytes=int(expert_cache_gib * 2**30), policy=expert_placement)
+            self.layer_devices = [self.devices[i] for i in self.placement['layer_devices']]
+            self.resident_layers = set(self.placement['resident_layers'])
+            for name, segment in zip(names, self.placement['segments']):
+                segment['device'] = name
+                cache_limits[name] = segment['cache_bytes']
+            self.placement.update(dtype=str(dtype), policy=expert_placement,
+                memory_reserve_gib=memory_reserve_gib, ple_storage='cpu',
+                embedding_device=str(self.device) if self.embedding_on_device else 'cpu',
+                output_device=str(self.output_device), offloaded_layers=[i for i in range(self.config.num_hidden_layers)
+                    if i not in self.resident_layers])
+            if progress:
+                progress({'event': 'placement', **self.placement})
+        self.weight_caches = {name: ExpertWeightCache(limit) for name, limit in cache_limits.items()}
+        self.weight_cache = self.weight_caches[names[0]]  # Legacy single-device evaluator API.
+        embedding = reader.tensor(PREFIX + 'embed_tokens.weight')
+        self.embedding_weight = embedding.to(device=self.device, dtype=dtype) if self.embedding_on_device else embedding
         self.layers = nn.ModuleList()
         for index in range(self.config.num_hidden_layers):
+            target = self.layer_devices[index]
             def transform(module, index=index):
-                prefix = f'{PREFIX}layers.{index}.mlp.experts.'
-                module.mlp.experts = OffloadedExperts(reader.tensor(prefix + 'gate_up_proj'),
-                    reader.tensor(prefix + 'down_proj'), module.mlp.experts.act_fn, index, self.weight_cache)
-            block = reader.decoder(index, device=self.device, dtype=dtype, transform=transform)
+                if index not in self.resident_layers:
+                    prefix = f'{PREFIX}layers.{index}.mlp.experts.'
+                    module.mlp.experts = OffloadedExperts(reader.tensor(prefix + 'gate_up_proj'),
+                        reader.tensor(prefix + 'down_proj'), module.mlp.experts.act_fn, index,
+                        self.weight_caches[str(self.layer_devices[index])])
+            block = reader.decoder(index, device=target, dtype=dtype, transform=transform)
             if index in specifications:
                 path, meta = specifications[index]
                 sig = meta['signature']
@@ -147,12 +194,13 @@ class FullTextInference(nn.Module):
             self.layers.append(block)
             block.mlp.gate.register_forward_hook(self._router_hook(index))
             if progress:
-                progress({'event': 'load_layer', 'layer': index})
+                progress({'event': 'load_layer', 'layer': index, 'device': str(target),
+                          'experts': 'resident' if index in self.resident_layers else 'offload'})
         self.rotary = Qwen4MoeTextRotaryEmbedding(self.config).to(self.device)
         self.mixer = reader.module(lambda: Qwen4MoeTextGatedResidual(self.config, use_combine=False),
-            PREFIX + 'hyper_connection_mixer.', device=self.device, dtype=dtype)
+            PREFIX + 'hyper_connection_mixer.', device=self.output_device, dtype=dtype)
         self.head = reader.module(lambda: nn.Linear(self.config.hidden_size, self.config.vocab_size, bias=False),
-                                  'lm_head.', device=self.device, dtype=dtype)
+                                  'lm_head.', device=self.output_device, dtype=dtype)
         if single_mode is not None:
             self.layers[layer].self_attn.register_forward_hook(self._attention_hook)
             self.requires_grad_(False).eval()
@@ -312,6 +360,11 @@ class FullTextInference(nn.Module):
     def new_state(self):
         return InferenceState(self.mode, DynamicCache(config=self.config))
 
+    def synchronize(self):
+        for device in self.devices:
+            if device.type == 'cuda':
+                torch.cuda.synchronize(device)
+
     @torch.inference_mode()
     def forward_tokens(self, ids, *, state=None, logits_to_keep=1, trace=False):
         if ids.ndim != 2 or ids.shape[0] != 1 or not ids.shape[1]:
@@ -321,7 +374,7 @@ class FullTextInference(nn.Module):
         offset = 0 if state is None else state.offset
         cache = None if state is None else state.cache
         ids = ids.to(self.device)
-        hidden = F.embedding(ids.cpu(), self.embedding_weight).to(device=self.device, dtype=self.dtype)
+        hidden = F.embedding(ids.to(self.embedding_weight.device), self.embedding_weight).to(device=self.device, dtype=self.dtype)
         rope = self.rotary(hidden, torch.arange(offset, offset + ids.shape[1], device=self.device).view(1, 1, -1))
         # Native QSA cache at the replaced layer remains unused. Use explicit total
         # positions, not cache.get_seq_length() inferred from that first QSA layer.
@@ -329,8 +382,14 @@ class FullTextInference(nn.Module):
         hidden = hidden.repeat(1, 1, self.config.hc_count)
         self.trace = {'routers': {}} if trace else None
         try:
-            for block in self.layers:
-                hidden = block(hidden, rope, attention_mask=mask, cache=cache, ple_input_ids=ids)
+            inputs = {self.device: (ids, rope, mask)}
+            for block, device in zip(self.layers, self.layer_devices):
+                with torch.cuda.device(device) if device.type == 'cuda' else nullcontext():
+                    hidden = hidden.to(device)
+                    if device not in inputs:
+                        inputs[device] = (ids.to(device), tuple(t.to(device) for t in rope), mask.to(device))
+                    local_ids, local_rope, local_mask = inputs[device]
+                    hidden = block(hidden, local_rope, attention_mask=local_mask, cache=cache, ple_input_ids=local_ids)
             hidden = self.mixer(hidden)
             if logits_to_keep:
                 hidden = hidden[:, -logits_to_keep:]

@@ -161,9 +161,11 @@ def main():
         parser.error('Use a new LOG_DIR output, positive decode tokens and repeats')
     if any(not 0 <= gib <= 12 for gib in args.cache_gib):
         parser.error('Cache sizes must be in [0,12] GiB for this 24 GiB profiling setup')
-    out.mkdir(parents=True, exist_ok=False)
     chat_args = parse_args(['--run-name', args.run_name, '--device', args.device,
                            '--expert-cache-gib', str(args.cache_gib[0])])
+    if len(chat_args.devices) != 1 or not chat_args.devices[0].startswith('cuda:'):
+        parser.error('This cache-comparison profiler requires one CUDA GPU with FP32 expert offload')
+    out.mkdir(parents=True, exist_ok=False)
     app, checkpoints = load_application(settings, chat_args)
     model, framing = app.engine.model, app.engine.framing
     short = framing.prompt(PROMPT, 'off', continued=False)

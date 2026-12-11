@@ -18,6 +18,7 @@ from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
 from .training_runtime import _hash, _json, _named
+from .inference_placement import parse_devices
 
 EFFORTS = ('off', 'low', 'high', 'xhigh')
 
@@ -36,7 +37,13 @@ def parse_args(argv=None):
     p.add_argument('--checkpoint', default='latest', help='latest, step directory name, or checkpoint path')
     p.add_argument('--model', choices=('recovered', 'initial', 'base'), default='recovered',
                    help='Load exactly one model: recovery checkpoint, its initial LogKV weights, or native Qwen4')
-    p.add_argument('--device', default='cuda:0', help='One GPU per server, e.g. cuda:0 or 0')
+    p.add_argument('--device', default='cuda:0', help='GPU indices for one partitioned model, e.g. 0,1,2; or cpu')
+    p.add_argument('--dtype', choices=('auto', 'float32', 'bfloat16', 'fp32', 'bf16'), default='auto',
+                   help='auto: bfloat16 for multiple GPUs, float32 for one device')
+    p.add_argument('--expert-placement', choices=('auto', 'resident', 'offload'), default='auto',
+                   help='auto: fit experts in VRAM on multiple GPUs; keep legacy offload on one device')
+    p.add_argument('--memory-reserve-gib', type=float, default=1.,
+                   help='Free VRAM per GPU reserved for states/workspaces, before placing weights')
     p.add_argument('--host', default='0.0.0.0')
     p.add_argument('--port', type=int, default=7860)
     p.add_argument('--expert-cache-gib', type=float, default=4)
@@ -48,12 +55,18 @@ def parse_args(argv=None):
     p.add_argument('--temperature', type=float, default=0.)
     p.add_argument('--top-p', type=float, default=1.)
     args = p.parse_args(argv)
-    if args.device.isdecimal():
-        args.device = 'cuda:' + args.device
-    if args.device == 'cuda':
-        args.device = 'cuda:0'
-    if args.device != 'cpu' and not (args.device.startswith('cuda:') and args.device[5:].isdecimal()):
-        p.error('--device must be cpu, cuda:N, or a GPU index')
+    try:
+        args.devices = parse_devices(args.device)
+    except ValueError as e:
+        p.error(str(e))
+    args.device = ','.join(args.devices)
+    if args.dtype == 'auto':
+        args.dtype = 'bfloat16' if len(args.devices) > 1 else 'float32'
+    args.dtype = {'bf16': 'bfloat16', 'fp32': 'float32'}.get(args.dtype, args.dtype)
+    if args.expert_placement == 'auto' and len(args.devices) == 1:
+        args.expert_placement = 'offload'
+    if not math.isfinite(args.memory_reserve_gib) or args.memory_reserve_gib < 0:
+        p.error('--memory-reserve-gib must be finite and nonnegative')
     if not 0 <= args.port <= 65535:
         p.error('--port must be between 0 and 65535')
     if not math.isfinite(args.expert_cache_gib) or args.expert_cache_gib < 0:
@@ -231,7 +244,8 @@ class ChatEngine:
 
     def stream(self, turn, options, cancel):
         import torch
-        device = torch.cuda.device(self.args.device) if self.args.device.startswith('cuda:') else nullcontext()
+        primary = self.args.devices[0]
+        device = torch.cuda.device(primary) if primary.startswith('cuda:') else nullcontext()
         with device, torch.inference_mode():
             self.model.set_mode(options['model'])
             state = self.model.new_state() if turn.initial_state is None else turn.initial_state.fork()
@@ -367,7 +381,8 @@ def make_server(app, host, port):
             if self.path == '/':
                 self.respond(200, Path(__file__).with_name('chat.html').read_bytes(), 'text/html; charset=utf-8')
             elif self.path == '/api/config':
-                self.respond(200, {'models': app.models, 'default_model': app.args.model, 'device': app.args.device,
+                self.respond(200, {'models': app.models, 'default_model': app.args.model,
+                    'device': app.args.device, 'dtype': app.args.dtype,
                     **{key: getattr(app.args, key) for key in ('max_new_tokens', 'session_ttl', 'temperature', 'top_p', 'reasoning_effort')}})
             else:
                 self.respond(404, {'error': 'Not found'})
@@ -489,7 +504,8 @@ def load_application(settings, args):
     torch.manual_seed(42)
     print(f'Loading one model: {info["label"]} ({args.model})…', flush=True)
     model = FullTextInference(settings.model_path, single_mode=args.model, **model_options,
-        device=args.device, expert_cache_gib=args.expert_cache_gib,
+        devices=args.devices, dtype=getattr(torch, args.dtype), expert_placement=args.expert_placement,
+        memory_reserve_gib=args.memory_reserve_gib, expert_cache_gib=args.expert_cache_gib,
         progress=lambda e: print(json.dumps(e), flush=True))
     tokenizer = AutoTokenizer.from_pretrained(settings.model_path, local_files_only=True, trust_remote_code=True)
     eos = json.loads((settings.model_path / 'generation_config.json').read_text())['eos_token_id']
@@ -525,7 +541,9 @@ def record_startup(settings, args, app, checkpoints, port):
     from .settings import PROJECT_ROOT
     record = settings.paths['LOG_DIR'] / ('chat-' + datetime.now(ZoneInfo('Asia/Tokyo')).strftime('%Y%m%dT%H%M%S') + '-' + secrets.token_hex(3) + '.json')
     record.parent.mkdir(parents=True, exist_ok=True)
-    _json(record, {'arguments': vars(args), 'models': app.models, 'checkpoints': [{'path': str(p), 'metadata': m} for p, m in checkpoints],
+    _json(record, {'arguments': vars(args), 'models': app.models,
+        'placement': app.engine.model.placement,
+        'checkpoints': [{'path': str(p), 'metadata': m} for p, m in checkpoints],
         'source_commit': subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=PROJECT_ROOT, text=True).strip(),
         'code_sha256': {str(p.relative_to(PROJECT_ROOT)): _hash(p) for p in
             list((PROJECT_ROOT / 'src/qwen4_logkv').glob('*.py')) + [Path(__file__).with_name('chat.html')]},

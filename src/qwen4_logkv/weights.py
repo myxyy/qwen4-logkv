@@ -1,5 +1,6 @@
 """Read only the required modules from the pinned safetensors snapshot."""
 import json
+import math
 import re
 
 import torch
@@ -50,11 +51,44 @@ class WeightReader:
         self.snapshot = snapshot
         self.config = AutoConfig.from_pretrained(snapshot, local_files_only=True).text_config
         self.config._attn_implementation = 'eager'
+        self.config._experts_implementation = 'eager'
         self.index = json.loads((snapshot / 'model.safetensors.index.json').read_text())['weight_map']
 
     def tensor(self, name):
         with safe_open(self.snapshot / self.index[name], framework='pt', device='cpu') as f:
             return f.get_tensor(name)
+
+    def inference_sizes(self, dtype, converted_layers=()):
+        """Read shapes only; exclude CPU PLE storage and unused native QSA weights."""
+        dense = [0] * self.config.num_hidden_layers
+        experts = [0] * self.config.num_hidden_layers
+        front = tail = 0
+        groups = {}
+        for name, filename in self.index.items():
+            groups.setdefault(filename, []).append(name)
+        kept = ('q_proj.', 'k_proj.', 'v_proj.', 'o_proj.', 'q_norm.', 'k_norm.')
+        integer_sizes = {'BOOL': 1, 'U8': 1, 'I8': 1, 'I16': 2, 'I32': 4, 'I64': 8,
+                         'U16': 2, 'U32': 4, 'U64': 8}
+        for filename, names in groups.items():
+            with safe_open(self.snapshot / filename, framework='pt', device='cpu') as f:
+                for name in names:
+                    match = re.fullmatch(re.escape(PREFIX) + r'layers\.(\d+)\.(.+)', name)
+                    if match:
+                        index, key = int(match[1]), match[2]
+                        if index >= len(dense) or '.ngram_embedding.' in key:
+                            continue
+                        if index in converted_layers and key.startswith('self_attn.'):
+                            if not key[len('self_attn.'):].startswith(kept):
+                                continue
+                        view = f.get_slice(name)
+                        itemsize = integer_sizes.get(view.get_dtype(), dtype.itemsize)
+                        size = math.prod(view.get_shape()) * (4 if key.endswith('A_log') else itemsize)
+                        (experts if key.startswith('mlp.experts.') else dense)[index] += size
+                    elif name == PREFIX + 'embed_tokens.weight':
+                        front += math.prod(f.get_slice(name).get_shape()) * dtype.itemsize
+                    elif name.startswith(('lm_head.', PREFIX + 'hyper_connection_mixer.')):
+                        tail += math.prod(f.get_slice(name).get_shape()) * dtype.itemsize
+        return {'dense_bytes': dense, 'expert_bytes': experts, 'front_bytes': front, 'tail_bytes': tail}
 
     def module(self, factory, prefix, *, device, dtype, transform=None):
         with torch.device('meta'):

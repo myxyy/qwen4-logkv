@@ -212,7 +212,7 @@
     config = value;
     const info = value.models[value.default_model];
     $('model').textContent = info.label;
-    $('checkpoint').textContent = `${info.note} · ${value.device}`;
+    $('checkpoint').textContent = `${info.note} · ${value.device} · ${value.dtype}`;
     $('temperature').value = value.temperature; $('top_p').value = value.top_p;
     $('limit').value = value.max_new_tokens; $('limit').max = value.max_new_tokens;
     $('effort').value = value.reasoning_effort;
