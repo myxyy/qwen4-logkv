@@ -67,6 +67,13 @@
   inactive comparison banks. Keep the evaluator's default comparison modes separate and working.
   Bind the serving port before model loading to reject duplicate launches without GPU allocation.
   Serialize generation.
+  --device accepts ordered GPU lists for one layer-partitioned model. Multiple GPUs default
+  to BF16 and auto expert residency; a single device keeps legacy FP32/offload defaults.
+  Estimate placement from actual tensor shapes, reserve runtime headroom, and record every
+  layer's GPU and resident/offloaded status. PLE tables remain CPU-backed. --expert-placement
+  resident must fail before loading weights if all experts cannot fit; never use unlisted GPUs.
+  Keep A_log in FP32 and GDN/PLE/LogKV state on the owning layer device. Verify same-dtype
+  single/multi-GPU equivalence separately from BF16 versus FP32 quality differences.
   Preserve session-isolated persistent state, append only new input, per-turn output cap,
   reset/expiry/atomic commit, and no fixed input/history token cap. Native-model baseline limits
   remain separate. Validate reasoning-history boundaries using Qwen4's own format.

@@ -20,11 +20,13 @@ Bは固定短文4入力でも9.75%改善しましたが、固定3,929 token入�
 ## ブラウザで対話
 
 ```bash
-just chat
+just chat --device 0,1,2
 ```
 
 `http://<このマシンのIP>:7860`で対話できます。
-既定はGPU 0 / `0.0.0.0:7860`、全層補正Bだけを読み込みます。
+上記はGPU 0/1/2へ1モデルを分割し、BF16でexpertのGPU常駐を優先します。
+待受は`0.0.0.0:7860`、全層補正Bだけを読み込みます。
+引数なしの`just chat`は従来の単一GPU・FP32・CPU offloadです。
 モデルは起動時に1つ選び、画面内では切り替えません。
 
 ```bash
@@ -40,15 +42,18 @@ just chat --model base
 Reasoning effortの変更は「新しい会話」から。モデル変更はCtrl+Cで終了して再起動します。
 
 `just chat --device cuda:1 --port 7861 --max-new-tokens 2048`で指定を変更できます。
-1サーバ1 GPUで1応答ずつ生成します。ポートの二重使用は重み読み込み前に検出します。
+指定したGPU群で1応答ずつ生成します。ポートの二重使用は重み読み込み前に検出します。
 詳細・停止/リセット動作・検証結果は
-[WebUIの使い方](doc/chat-webui-20261211.md)を参照してください。
+[WebUIの使い方](doc/chat-webui-20261211.md)と
+[マルチGPU・BF16の設定](doc/multigpu-chat-20261211.md)を参照してください。
 
 [推論の性能調査](doc/inference-profile-20261211.md)では、expert重みの型変換・転送が
 主なボトルネックでした。`--expert-cache-gib 12`は短文生成で約1.5倍になりましたが、
 入力処理には改善がなく、VRAM割当は約8 GiB増えます。
 転送後にGPU側でFP32化する検証用の試作は、4 GiB cacheのまま生成約1.85倍を確認しました。
-通常の推論への適用はまだ行っていません。再現用は`scripts/profile_chat_inference.py`です。
+転送方式の試作は通常経路へ適用していません。
+その後、3 GPU・BF16・全expert常駐で生成約4.42 tokens/sを確認しました。
+再現用の旧offload計測は`scripts/profile_chat_inference.py`です。
 
 ## セットアップ
 
