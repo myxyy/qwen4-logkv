@@ -106,14 +106,21 @@ class InferenceState:
 class FullTextInference(nn.Module):
     def __init__(self, snapshot, *, layer=3, device='cuda:0', dtype=torch.float32,
                  expert_cache_gib=6, checkpoint=None, progress=None, previous_checkpoints=None,
-                 recovery_checkpoint=None):
+                 recovery_checkpoint=None, single_mode=None):
         super().__init__()
+        if single_mode not in (None, 'base', 'initial', 'recovered'):
+            raise ValueError('Single model mode must be base, initial, or recovered')
+        self.single_mode = single_mode
         self.reader = reader = WeightReader(snapshot)
         reader.check_layer(layer)
         self.config, self.layer = reader.config, layer
         self.device, self.dtype = torch.device(device), dtype
         self.trace = None
-        self.mode = 'base'
+        self.mode = single_mode or 'base'
+        specifications, recovered_weights = {}, None
+        if single_mode is not None:
+            specifications, recovered_weights = self._single_model_sources(
+                checkpoint, previous_checkpoints, recovery_checkpoint)
         self.weight_cache = ExpertWeightCache(int(expert_cache_gib * 2**30))
         self.embedding_weight = reader.tensor(PREFIX + 'embed_tokens.weight')
         self.layers = nn.ModuleList()
@@ -123,6 +130,20 @@ class FullTextInference(nn.Module):
                 module.mlp.experts = OffloadedExperts(reader.tensor(prefix + 'gate_up_proj'),
                     reader.tensor(prefix + 'down_proj'), module.mlp.experts.act_fn, index, self.weight_cache)
             block = reader.decoder(index, device=self.device, dtype=dtype, transform=transform)
+            if index in specifications:
+                path, meta = specifications[index]
+                sig = meta['signature']
+                adapter = QwenLogKVAttention(block.self_attn, chunk_size=sig['chunk_size'],
+                                             no_level_bias=sig['no_level_bias'])
+                if recovered_weights is None:
+                    weights = torch.load(path / 'state.pt', map_location='cpu', weights_only=True,
+                                         mmap=True)['model']
+                else:
+                    prefix = f'{index}.'
+                    weights = {k[len(prefix):]: v for k, v in recovered_weights.items() if k.startswith(prefix)}
+                adapter.load_state_dict(weights, strict=True)
+                # Replace immediately: do not retain native/initial/other recovery banks.
+                block.self_attn = ConvertedAttention(adapter, index)
             self.layers.append(block)
             block.mlp.gate.register_forward_hook(self._router_hook(index))
             if progress:
@@ -132,6 +153,10 @@ class FullTextInference(nn.Module):
             PREFIX + 'hyper_connection_mixer.', device=self.device, dtype=dtype)
         self.head = reader.module(lambda: nn.Linear(self.config.hidden_size, self.config.vocab_size, bias=False),
                                   'lm_head.', device=self.device, dtype=dtype)
+        if single_mode is not None:
+            self.layers[layer].self_attn.register_forward_hook(self._attention_hook)
+            self.requires_grad_(False).eval()
+            return
         self.native_attention = self.layers[layer].self_attn
         self.checkpoint_metadata = None
         chunk_size, no_level_bias = 4, False
@@ -178,19 +203,15 @@ class FullTextInference(nn.Module):
 
     def load_recovery(self, path, *, mode='recovered'):
         """Load a separate joint checkpoint while preserving all comparison modes."""
+        if self.single_mode is not None:
+            raise ValueError('Single-model inference cannot load additional model banks')
         if (not mode or '.' in mode or mode in ('base', 'untrained', 'distilled', 'previous', 'combined')
                 or mode in self.recovery_variants):
             raise ValueError('Recovery mode must be a new, nonreserved module name')
-        meta = json.loads((path / 'complete.json').read_text())
-        sig = meta['signature']
         expected = {int(k): v['sha256'] for k, v in self.previous_metadata.items()}
         if self.checkpoint_metadata is not None:
             expected[self.layer] = self.checkpoint_metadata['sha256']
-        actual = {s['layer']: s['sha256'] for s in sig.get('initial_checkpoints', [])}
-        if (sig.get('stage') != 'joint-logit-kl-v1' or sig['revision'] != self.reader.snapshot.name
-                or actual != expected or sorted(sig['layers']) != sorted(expected)
-                or _hash(path / 'state.pt') != meta['sha256']):
-            raise ValueError('Recovery checkpoint provenance mismatch')
+        meta = self._recovery_metadata(path, expected)
         originals = {**dict(self.previous_distilled.items()), str(self.layer): self.distilled}
         recovered = nn.ModuleDict({k: ConvertedAttention(copy.deepcopy(v.adapter), int(k))
                                    for k, v in originals.items()})
@@ -205,7 +226,17 @@ class FullTextInference(nn.Module):
             self.recovered = recovered
             self.recovery_metadata = meta
 
-    def _read_checkpoint(self, path, layer):
+    def _recovery_metadata(self, path, expected):
+        meta = json.loads((path / 'complete.json').read_text())
+        sig = meta['signature']
+        actual = {s['layer']: s['sha256'] for s in sig.get('initial_checkpoints', [])}
+        if (sig.get('stage') != 'joint-logit-kl-v1' or sig['revision'] != self.reader.snapshot.name
+                or actual != expected or sorted(sig['layers']) != sorted(expected)
+                or _hash(path / 'state.pt') != meta['sha256']):
+            raise ValueError('Recovery checkpoint provenance mismatch')
+        return meta
+
+    def _checkpoint_metadata(self, path, layer):
         meta = json.loads((path / 'complete.json').read_text())
         if _hash(path / 'state.pt') != meta['sha256']:
             raise ValueError('Checkpoint hash mismatch')
@@ -213,7 +244,42 @@ class FullTextInference(nn.Module):
         if (signature['layer'] != layer or signature['revision'] != self.reader.snapshot.name
                 or signature['stage'] != 'attention-local-v1'):
             raise ValueError('Checkpoint/model/layer mismatch')
-        return meta, torch.load(path / 'state.pt', map_location='cpu', weights_only=True)
+        return meta
+
+    def _read_checkpoint(self, path, layer):
+        return self._checkpoint_metadata(path, layer), torch.load(path / 'state.pt', map_location='cpu', weights_only=True)
+
+    def _single_model_sources(self, checkpoint, previous_checkpoints, recovery_checkpoint):
+        """Validate provenance before GPU allocation; load only the chosen weights."""
+        if self.single_mode == 'base':
+            if checkpoint is not None or previous_checkpoints or recovery_checkpoint is not None:
+                raise ValueError('Single base model does not use checkpoints')
+            return {}, None
+        if checkpoint is None:
+            raise ValueError('Single converted model requires an initial checkpoint')
+        specs = {self.layer: (checkpoint, self._checkpoint_metadata(checkpoint, self.layer))}
+        for path in previous_checkpoints or []:
+            index = json.loads((path / 'complete.json').read_text())['signature']['layer']
+            self.reader.check_layer(index)
+            if index >= self.layer or index in specs:
+                raise ValueError('Previous checkpoints must identify distinct earlier QSA layers')
+            specs[index] = (path, self._checkpoint_metadata(path, index))
+        self.checkpoint_metadata = specs[self.layer][1]
+        self.previous_metadata = {str(k): v[1] for k, v in specs.items() if k != self.layer}
+        if self.single_mode == 'initial':
+            if recovery_checkpoint is not None:
+                raise ValueError('Single initial model does not use recovery weights')
+            return specs, None
+        if recovery_checkpoint is None:
+            raise ValueError('Single recovered model requires a recovery checkpoint')
+        self.recovery_metadata = self._recovery_metadata(recovery_checkpoint,
+            {k: v[1]['sha256'] for k, v in specs.items()})
+        # mmap also avoids reading optimizer tensors into RAM for inference.
+        weights = torch.load(recovery_checkpoint / 'state.pt', map_location='cpu',
+                             weights_only=True, mmap=True)['model']
+        if {k.split('.')[0] for k in weights} != {str(k) for k in specs}:
+            raise ValueError('Recovery weights do not match selected layers')
+        return specs, weights
 
     def _router_hook(self, layer):
         def hook(module, args, output):
@@ -227,6 +293,10 @@ class FullTextInference(nn.Module):
             self.trace['attention'] = output[0].detach().float().cpu()
 
     def set_mode(self, mode):
+        if self.single_mode is not None:
+            if mode != self.single_mode:
+                raise ValueError('Single-model inference mode is fixed at startup')
+            return
         options = {'base': self.native_attention, 'untrained': self.untrained, 'distilled': self.distilled}
         if self.previous_native:
             options.update(previous=self.native_attention, combined=self.distilled)

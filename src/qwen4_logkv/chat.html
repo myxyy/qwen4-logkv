@@ -14,7 +14,7 @@
   label { display: grid; gap: 3px; font-size: 12px; }
   input, select, button, textarea { font: inherit; border-radius: 7px; border: 1px solid #bac3d1; padding: 8px; }
   input { width: 100px; }
-  #model { max-width: min(360px, 88vw); }
+  #model { margin-top: 8px; font-weight: 600; }
   button { cursor: pointer; background: #fff; }
   button:disabled { cursor: default; opacity: .5; }
   #send { background: #195eab; color: white; border-color: #195eab; }
@@ -38,16 +38,16 @@
 </style>
 <header>
   <h1>Qwen4 LogKV Chat</h1>
+  <div id="model"></div>
   <div id="checkpoint">接続中…</div>
   <div class="controls">
-    <label>モデル<select id="model" disabled></select></label>
     <label>Reasoning effort<select id="effort"><option>off</option><option>low</option><option>high</option><option>xhigh</option></select></label>
     <label>Temperature<input id="temperature" type="number" min="0" max="2" step="0.1" value="0"></label>
     <label>Top-p<input id="top_p" type="number" min="0.01" max="1" step="0.01" value="1"></label>
     <label>生成上限 tokens<input id="limit" type="number" min="1" step="1" value="2048"></label>
     <button id="reset" disabled>新しい会話</button>
   </div>
-  <p class="hint">Temperature 0 はgreedy生成。生成上限には思考部分も含まれます。モデルとReasoning effortの変更は「新しい会話」から。</p>
+  <p class="hint">Temperature 0 はgreedy生成。生成上限には思考部分も含まれます。Reasoning effortの変更は「新しい会話」から。</p>
 </header>
 <main id="chat"><p id="welcome">メッセージを送ると、思考過程と回答が順次表示されます。</p></main>
 <footer>
@@ -72,7 +72,7 @@
     $('welcome')?.remove();
     const article = document.createElement('article'); article.className = role;
     const label = document.createElement('div'); label.className = 'role';
-    label.textContent = role === 'user' ? 'あなた' : ($('model').selectedOptions[0]?.textContent || 'Qwen4 LogKV'); article.append(label);
+    label.textContent = role === 'user' ? 'あなた' : ($('model').textContent || 'Qwen4 LogKV'); article.append(label);
     const body = document.createElement('div'); body.className = 'text'; body.textContent = text;
     article.append(body); $('chat').append(article); return {article, body};
   }
@@ -105,7 +105,7 @@
   function setBusy(busy) {
     $('send').disabled = busy || !config || !sessionId || sessionLost; $('reset').disabled = busy || !config;
     for (const id of ['temperature', 'top_p', 'limit']) $(id).disabled = busy;
-    for (const id of ['effort', 'model']) $(id).disabled = busy || hasState;
+    $('effort').disabled = busy || hasState;
     if (!busy) $('stop').disabled = true;
   }
   async function stop() {
@@ -134,7 +134,7 @@
       const response = await fetch('/api/chat', {method: 'POST', signal: controller.signal,
         headers: {'Content-Type': 'application/json'}, body: JSON.stringify({session_id: sessionId, turn, request_id: id, prompt,
           temperature: Number($('temperature').value), top_p: Number($('top_p').value),
-          max_new_tokens: Number($('limit').value), reasoning_effort: $('effort').value, model: $('model').value})});
+          max_new_tokens: Number($('limit').value), reasoning_effort: $('effort').value, model: config.default_model})});
       if (!response.ok) {
         const failure = await response.json();
         if (['session_expired', 'stale_turn'].includes(failure.code)) sessionLost = true;
@@ -200,11 +200,6 @@
     finally { setBusy(false); $('prompt').focus(); }
   }
   $('reset').addEventListener('click', newSession);
-  function showModel() {
-    const item = config?.models[$('model').value];
-    $('checkpoint').textContent = item ? `${item.note} · ${config.device}` : '接続中…';
-  }
-  $('model').addEventListener('change', showModel);
   window.addEventListener('pagehide', () => {
     if (sessionId) fetch('/api/close', {method: 'POST', keepalive: true,
       headers: {'Content-Type': 'application/json'}, body: JSON.stringify({session_id: sessionId})}).catch(() => {});
@@ -215,11 +210,9 @@
     if (!response.ok) throw new Error('サーバに接続できません'); return response.json();
   }).then(value => {
     config = value;
-    for (const [id, info] of Object.entries(value.models)) {
-      const option = document.createElement('option'); option.value = id; option.textContent = info.label;
-      $('model').append(option);
-    }
-    $('model').value = value.default_model; showModel();
+    const info = value.models[value.default_model];
+    $('model').textContent = info.label;
+    $('checkpoint').textContent = `${info.note} · ${value.device}`;
     $('temperature').value = value.temperature; $('top_p').value = value.top_p;
     $('limit').value = value.max_new_tokens; $('limit').max = value.max_new_tokens;
     $('effort').value = value.reasoning_effort;

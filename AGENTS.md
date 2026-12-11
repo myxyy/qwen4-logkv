@@ -62,11 +62,15 @@
   and exit without final evaluation. Distributed state collection/synchronization is still to implement.
   Resume must restore optimizer/scheduler/data/RNG and continue global steps in the same log directory.
 - WebUI: scripts/chat_server.py / chat_server.py / chat.html, started with `just chat`.
-  Native/initial/recovery A/B share one engine with separate attention banks; serialize generation.
+  Select one model at startup (--model recovered/initial/base, --run-name for recovery A/B).
+  WebUI uses FullTextInference(single_mode=...) with only active attention weights; do not load
+  inactive comparison banks. Keep the evaluator's default comparison modes separate and working.
+  Bind the serving port before model loading to reject duplicate launches without GPU allocation.
+  Serialize generation.
   Preserve session-isolated persistent state, append only new input, per-turn output cap,
   reset/expiry/atomic commit, and no fixed input/history token cap. Native-model baseline limits
   remain separate. Validate reasoning-history boundaries using Qwen4's own format.
-  Reasoning effort is off/low/high/xhigh; model and effort are fixed per conversation.
+  Reasoning effort is off/low/high/xhigh and fixed per conversation; model is fixed per server.
   Cache forks must isolate in-place GDN/PLE/native/LogKV updates. Retain partial output only
   after full prefill, close thinking and im_end/newline boundaries, and keep turn replay checks.
   See doc/chat-webui-20261211.md for commands and validation; short smoke is not long-dialogue quality.

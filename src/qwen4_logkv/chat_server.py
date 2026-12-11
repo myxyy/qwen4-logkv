@@ -31,9 +31,11 @@ def positive_int(value):
 
 def parse_args(argv=None):
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument('--run-name', required=True, help='Joint recovery run; loads latest completed checkpoint')
+    p.add_argument('--run-name', default='recovery-10qsa-all-64step-20261211-a',
+                   help='Joint recovery run; loads latest completed checkpoint')
     p.add_argument('--checkpoint', default='latest', help='latest, step directory name, or checkpoint path')
-    p.add_argument('--compare-run', action='append', default=[], help='Additional recovery run to offer in the UI')
+    p.add_argument('--model', choices=('recovered', 'initial', 'base'), default='recovered',
+                   help='Load exactly one model: recovery checkpoint, its initial LogKV weights, or native Qwen4')
     p.add_argument('--device', default='cuda:0', help='One GPU per server, e.g. cuda:0 or 0')
     p.add_argument('--host', default='0.0.0.0')
     p.add_argument('--port', type=int, default=7860)
@@ -58,8 +60,6 @@ def parse_args(argv=None):
         p.error('--expert-cache-gib must be finite and nonnegative')
     if not 0 <= args.temperature <= 2 or not 0 < args.top_p <= 1:
         p.error('temperature must be in [0,2] and top-p in (0,1]')
-    if len(set([args.run_name, *args.compare_run])) != 1 + len(args.compare_run):
-        p.error('run names must be distinct')
     return args
 
 
@@ -118,7 +118,7 @@ def validate_request(body, args, models):
         raise ValueError('prompt must be nonempty')
     if 'messages' in body:
         raise ValueError('Send only the new prompt; history is retained by the server')
-    model = body.get('model', 'recovered')
+    model = body.get('model', args.model)
     if not isinstance(model, str) or model not in models:
         raise ValueError('Unknown model')
     effort = body.get('reasoning_effort', args.reasoning_effort)
@@ -363,10 +363,11 @@ def make_server(app, host, port):
             self.wfile.write(body)
 
         def do_GET(self):
+            app = self.server.app
             if self.path == '/':
                 self.respond(200, Path(__file__).with_name('chat.html').read_bytes(), 'text/html; charset=utf-8')
             elif self.path == '/api/config':
-                self.respond(200, {'models': app.models, 'default_model': 'recovered', 'device': app.args.device,
+                self.respond(200, {'models': app.models, 'default_model': app.args.model, 'device': app.args.device,
                     **{key: getattr(app.args, key) for key in ('max_new_tokens', 'session_ttl', 'temperature', 'top_p', 'reasoning_effort')}})
             else:
                 self.respond(404, {'error': 'Not found'})
@@ -386,6 +387,7 @@ def make_server(app, host, port):
             return body
 
         def do_POST(self):
+            app = self.server.app
             if self.path not in ('/api/chat', '/api/session', '/api/close', '/api/stop'):
                 self.respond(404, {'error': 'Not found'})
                 return
@@ -453,60 +455,79 @@ def make_server(app, host, port):
 
     class Server(ThreadingHTTPServer):
         def service_actions(self):
-            app.expire()
+            self.app.expire()
 
-    return Server((host, port), Handler)
+    server = Server((host, port), Handler)
+    server.app = app
+    return server
 
 
-def main(settings, argv=None):
-    args = parse_args(argv)
-    checkpoints = [resolve_checkpoint(settings, args.run_name, args.checkpoint)] + [
-        resolve_checkpoint(settings, name) for name in args.compare_run]
-    sources = sorted(checkpoints[0][1]['signature']['initial_checkpoints'], key=lambda s: s['layer'])
-    for _, meta in checkpoints:
-        if sorted(meta['signature']['initial_checkpoints'], key=lambda s: s['layer']) != sources:
-            raise ValueError('Comparison checkpoints must use the same initial QSA checkpoints')
+def load_application(settings, args):
+    checkpoints, model_options = [], {}
+    if args.model == 'base':
+        info = {'label': '元モデル · Native QSA', 'note': '元モデルのKVは会話長に応じて増えます。'}
+    else:
+        path, meta = resolve_checkpoint(settings, args.run_name, args.checkpoint)
+        checkpoints.append((path, meta))
+        sources = sorted(meta['signature']['initial_checkpoints'], key=lambda s: s['layer'])
+        model_options.update(layer=sources[-1]['layer'], checkpoint=Path(sources[-1]['path']),
+                             previous_checkpoints=[Path(s['path']) for s in sources[:-1]])
+        if args.model == 'initial':
+            info = {'label': f'補正前 · {len(sources)} QSA → LogKV',
+                    'note': f'{args.run_name} の初期checkpoint構成'}
+        else:
+            model_options['recovery_checkpoint'] = path
+            selected = meta['signature'].get('trainable_layers', meta['signature']['layers'])
+            label = '全層補正' if selected == meta['signature']['layers'] else '最終層補正' if selected == [sources[-1]['layer']] else '選択層補正'
+            info = {'label': f'{label} · step {meta["step"]}', 'note': f'{meta["run_name"]} / step {meta["step"]}'}
     from .full_inference import FullTextInference
     from transformers import AutoTokenizer
     import torch
-    import subprocess
     torch.set_num_threads(4)
     torch.backends.cuda.matmul.allow_tf32 = False
     torch.backends.cudnn.allow_tf32 = False
     torch.manual_seed(42)
-    print('Loading Qwen4 and LogKV checkpoints…', flush=True)
-    model = FullTextInference(settings.model_path, layer=sources[-1]['layer'],
-        checkpoint=Path(sources[-1]['path']), previous_checkpoints=[Path(s['path']) for s in sources[:-1]],
+    print(f'Loading one model: {info["label"]} ({args.model})…', flush=True)
+    model = FullTextInference(settings.model_path, single_mode=args.model, **model_options,
         device=args.device, expert_cache_gib=args.expert_cache_gib,
         progress=lambda e: print(json.dumps(e), flush=True))
-    models = {'base': {'label': '元モデル · Native QSA', 'note': '元モデルのKVは会話長に応じて増えます。'},
-              'combined' if len(sources) > 1 else 'distilled': {
-                  'label': f'補正前 · {len(sources)} QSA → LogKV', 'note': '各層の単層蒸留checkpointを組み合わせたモデル。'}}
-    for index, (path, meta) in enumerate(checkpoints):
-        mode = 'recovered' if index == 0 else f'recovered_{index}'
-        model.load_recovery(path, mode=mode)
-        selected = meta['signature'].get('trainable_layers', meta['signature']['layers'])
-        label = '全層補正' if selected == meta['signature']['layers'] else '最終層補正' if selected == [sources[-1]['layer']] else '選択層補正'
-        models[mode] = {'label': f'{label} · step {meta["step"]}', 'note': f'{meta["run_name"]} / step {meta["step"]}'}
     tokenizer = AutoTokenizer.from_pretrained(settings.model_path, local_files_only=True, trust_remote_code=True)
     eos = json.loads((settings.model_path / 'generation_config.json').read_text())['eos_token_id']
     engine = ChatEngine(model, tokenizer, args, [eos] if isinstance(eos, int) else eos)
-    app = ChatApplication(engine, args, models)
-    server = make_server(app, args.host, args.port)
-    from .settings import PROJECT_ROOT
-    record = settings.paths['LOG_DIR'] / ('chat-' + datetime.now(ZoneInfo('Asia/Tokyo')).strftime('%Y%m%dT%H%M%S') + '-' + secrets.token_hex(3) + '.json')
-    record.parent.mkdir(parents=True, exist_ok=True)
-    _json(record, {'arguments': vars(args), 'models': models, 'checkpoints': [{'path': str(p), 'metadata': m} for p, m in checkpoints],
-        'source_commit': subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=PROJECT_ROOT, text=True).strip(),
-        'code_sha256': {str(p.relative_to(PROJECT_ROOT)): _hash(p) for p in
-            list((PROJECT_ROOT / 'src/qwen4_logkv').glob('*.py')) + [Path(__file__).with_name('chat.html')]},
-        'lock_sha256': _hash(PROJECT_ROOT / 'uv.lock'), 'port': server.server_port})
-    print(f'Startup record: {record}', flush=True)
-    print(f'Listening on http://{args.host}:{server.server_port}', flush=True)
+    return ChatApplication(engine, args, {args.model: info}), checkpoints
+
+
+def main(settings, argv=None):
+    args = parse_args(argv)
+    # Reserve the real serving socket before hashes, torch imports, or GPU allocation.
     try:
+        server = make_server(None, args.host, args.port)
+    except OSError as e:
+        raise SystemExit(f'Cannot listen on {args.host}:{args.port}: {e}. '
+                         'Stop the existing server or choose another --port/--device. No model was loaded.') from e
+    app = None
+    try:
+        app, checkpoints = load_application(settings, args)
+        server.app = app
+        record_startup(settings, args, app, checkpoints, server.server_port)
+        print(f'Listening on http://{args.host}:{server.server_port}', flush=True)
         server.serve_forever()
     except KeyboardInterrupt:
         pass
     finally:
-        app.stop()
+        if app is not None:
+            app.stop()
         server.server_close()
+
+
+def record_startup(settings, args, app, checkpoints, port):
+    import subprocess
+    from .settings import PROJECT_ROOT
+    record = settings.paths['LOG_DIR'] / ('chat-' + datetime.now(ZoneInfo('Asia/Tokyo')).strftime('%Y%m%dT%H%M%S') + '-' + secrets.token_hex(3) + '.json')
+    record.parent.mkdir(parents=True, exist_ok=True)
+    _json(record, {'arguments': vars(args), 'models': app.models, 'checkpoints': [{'path': str(p), 'metadata': m} for p, m in checkpoints],
+        'source_commit': subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=PROJECT_ROOT, text=True).strip(),
+        'code_sha256': {str(p.relative_to(PROJECT_ROOT)): _hash(p) for p in
+            list((PROJECT_ROOT / 'src/qwen4_logkv').glob('*.py')) + [Path(__file__).with_name('chat.html')]},
+        'lock_sha256': _hash(PROJECT_ROOT / 'uv.lock'), 'port': port})
+    print(f'Startup record: {record}', flush=True)

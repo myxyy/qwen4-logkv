@@ -71,7 +71,7 @@ def chat():
     args = parse_args(['--run-name', 'test', '--device', 'cpu', '--prefill-chunk-size', '100000'])
     tokenizer, model = Tokenizer(), Model()
     engine = ChatEngine(model, tokenizer, args, [257, 260])
-    app = ChatApplication(engine, args, {'recovered': {}, 'base': {}})
+    app = ChatApplication(engine, args, {'recovered': {}})
     return app, engine, tokenizer, model
 
 
@@ -205,8 +205,11 @@ def test_model_and_effort_cannot_change_in_a_live_conversation(chat):
         engine.prepare('new', op, session)
 
 
-def test_http_stream_config_errors_and_turn_commit(chat):
+@pytest.mark.parametrize('mode', ['recovered', 'initial', 'base'])
+def test_http_stream_config_errors_and_turn_commit(chat, mode):
     app, _, _, _ = chat
+    app.args.model = mode
+    app.models = {mode: {}}
     server = make_server(app, '127.0.0.1', 0)
     thread = threading.Thread(target=server.serve_forever, daemon=True);thread.start()
     def request(path, body=None, headers=None):
@@ -218,16 +221,49 @@ def test_http_stream_config_errors_and_turn_commit(chat):
         return status, data
     try:
         assert b'Qwen4 LogKV Chat' in request('/')[1]
-        assert json.loads(request('/api/config')[1])['default_model'] == 'recovered'
+        config = json.loads(request('/api/config')[1])
+        assert config['default_model'] == mode and list(config['models']) == [mode]
         assert request('/api/session', {}, {'Origin': 'http://not-this-host'})[0] == 400
         key = json.loads(request('/api/session', {})[1])['session_id']
         status, raw = request('/api/chat', {'session_id': key, 'turn': 0, 'request_id': 'a', 'prompt': 'hello'})
         events = [json.loads(line) for line in raw.splitlines()]
         assert status == 200 and events[0]['type'] == 'start' and events[-1]['type'] == 'done'
         assert events[-1]['retained'] and events[-1]['turn'] == 1
+        assert app.sessions[key].model == mode
+        assert request('/api/chat', {'session_id': key, 'turn': 1, 'request_id': 'b', 'prompt': 'wrong model',
+            'model': 'base' if mode != 'base' else 'recovered'})[0] == 400
         assert app.sessions[key].state is not None
         assert request('/api/chat', {'session_id': key, 'turn': 0, 'request_id': 'b', 'prompt': 'stale'})[0] == 409
         assert request('/api/close', {'session_id': key})[0] == 200
         assert key not in app.sessions
     finally:
         server.shutdown();server.server_close();thread.join()
+
+
+def test_duplicate_server_rejected_before_model_load_and_failed_load_releases_port(monkeypatch):
+    from qwen4_logkv import chat_server
+    calls = []
+    def fail_load(*args):
+        calls.append(True)
+        raise RuntimeError('simulated load failure')
+    monkeypatch.setattr(chat_server, 'load_application', fail_load)
+    occupied = make_server(None, '127.0.0.1', 0)
+    argv = ['--host', '127.0.0.1', '--port', str(occupied.server_port)]
+    try:
+        with pytest.raises(SystemExit, match='No model was loaded'):
+            chat_server.main(SimpleNamespace(), argv)
+        assert not calls
+    finally:
+        occupied.server_close()
+    with pytest.raises(RuntimeError, match='simulated load failure'):
+        chat_server.main(SimpleNamespace(), argv)
+    assert len(calls) == 1
+    reopened = make_server(None, '127.0.0.1', int(argv[-1]))
+    reopened.server_close()
+
+
+def test_chat_defaults_to_one_recovery_and_rejects_compare_run():
+    args = parse_args([])
+    assert args.model == 'recovered' and args.run_name == 'recovery-10qsa-all-64step-20261211-a'
+    with pytest.raises(SystemExit):
+        parse_args(['--compare-run', 'other'])

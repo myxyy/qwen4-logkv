@@ -141,3 +141,63 @@ def test_two_checkpoints_composition_streaming_and_mode_reset(model, tmp_path):
     with pytest.raises(ValueError, match='distinct earlier'):
         FullTextInference(snapshot, layer=7, device='cpu', checkpoint=paths[1],
                           previous_checkpoints=[paths[1]])
+
+
+@pytest.mark.parametrize('mode', ['base', 'initial', 'recovered'])
+@torch.inference_mode()
+def test_single_model_loads_only_active_weights_and_matches_comparison(model, tmp_path, monkeypatch, mode):
+    old, _, _ = model
+    paths, metadata, joint = [], [], {}
+    for layer in (3, 7):
+        path = tmp_path / f'local-{layer}'
+        path.mkdir()
+        adapter = QwenLogKVAttention(old.reader.attention(layer))
+        adapter.o_proj.weight.mul_(0.9)
+        torch.save({'model': adapter.state_dict()}, path / 'state.pt')
+        meta = {'sha256': _hash(path / 'state.pt'), 'signature': {'layer': layer,
+            'revision': tmp_path.name, 'stage': 'attention-local-v1', 'chunk_size': 4, 'no_level_bias': False}}
+        (path / 'complete.json').write_text(json.dumps(meta))
+        metadata.append({'layer': layer, 'sha256': meta['sha256']})
+        adapter.o_proj.weight.mul_(0.8)
+        joint.update({f'{layer}.{k}': v for k, v in adapter.state_dict().items()})
+        paths.append(path)
+    recovery = tmp_path / 'recovery'
+    recovery.mkdir()
+    torch.save({'model': joint, 'optimizer': {'unused': torch.ones(10)}}, recovery / 'state.pt')
+    (recovery / 'complete.json').write_text(json.dumps({'sha256': _hash(recovery / 'state.pt'),
+        'signature': {'stage': 'joint-logit-kl-v1', 'revision': tmp_path.name,
+                      'layers': [3, 7], 'initial_checkpoints': metadata}}))
+    comparison = FullTextInference(tmp_path, layer=7, device='cpu', expert_cache_gib=0,
+        checkpoint=paths[1], previous_checkpoints=paths[:1], recovery_checkpoint=recovery)
+    comparison.set_mode('combined' if mode == 'initial' else mode)
+    loads = []
+    original_load = torch.load
+    def load(path, **kwargs):
+        loads.append(path)
+        assert kwargs['map_location'] == 'cpu' and kwargs['mmap']
+        return original_load(path, **kwargs)
+    monkeypatch.setattr(torch, 'load', load)
+    engine = FullTextInference(tmp_path, layer=7, device='cpu', expert_cache_gib=0, single_mode=mode,
+        **({} if mode == 'base' else {'checkpoint': paths[1], 'previous_checkpoints': paths[:1],
+            'recovery_checkpoint': recovery if mode == 'recovered' else None}))
+    assert set(loads) == (set() if mode == 'base' else
+        {recovery / 'state.pt'} if mode == 'recovered' else {p / 'state.pt' for p in paths})
+    # Every registered parameter belongs to an active block/head/mixer, not an inactive bank.
+    active = {id(p) for module in (engine.layers, engine.head, engine.mixer, engine.rotary)
+              for p in module.parameters()}
+    assert {id(p) for p in engine.parameters()} == active
+    assert sum(isinstance(m, QwenLogKVAttention) for m in engine.modules()) == (0 if mode == 'base' else 2)
+    assert not any(p.requires_grad for p in engine.parameters())
+    assert not hasattr(engine, 'native_attention') and not hasattr(engine, 'recovery_variants')
+    ids = torch.tensor([[2, 3, 5, 8, 9, 12, 4, 3, 2, 11, 7]])
+    engine.set_mode(mode)
+    torch.testing.assert_close(engine.forward_tokens(ids, logits_to_keep=0)[0],
+        comparison.forward_tokens(ids, logits_to_keep=0)[0], atol=0, rtol=0)
+    state, reference_state = engine.new_state(), comparison.new_state()
+    for start, end in ((0, 5), (5, 8), (8, 11)):
+        torch.testing.assert_close(engine.forward_tokens(ids[:, start:end], state=state)[0],
+            comparison.forward_tokens(ids[:, start:end], state=reference_state)[0], atol=0, rtol=0)
+    with pytest.raises(ValueError, match='fixed at startup'):
+        engine.set_mode('initial' if mode == 'base' else 'base')
+    with pytest.raises(ValueError, match='additional model banks'):
+        engine.load_recovery(recovery)
