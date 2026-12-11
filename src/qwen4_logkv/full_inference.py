@@ -4,6 +4,7 @@ Inference only. Frozen experts stay CPU-backed; selected expert weights are
 copied to the execution device. Uses native residual/PLE/DeltaNet/router modules.
 """
 from collections import OrderedDict
+import copy
 from dataclasses import dataclass
 import json
 
@@ -97,6 +98,10 @@ class InferenceState:
     cache: object
     offset: int = 0
 
+    def fork(self):
+        """Isolate all in-place DeltaNet/PLE/native/LogKV cache updates for a turn."""
+        return copy.deepcopy(self)
+
 
 class FullTextInference(nn.Module):
     def __init__(self, snapshot, *, layer=3, device='cuda:0', dtype=torch.float32,
@@ -166,12 +171,16 @@ class FullTextInference(nn.Module):
         self.requires_grad_(False).eval()
         self.recovered = nn.ModuleDict()
         self.recovery_metadata = None
+        self.recovery_variants = nn.ModuleDict()
+        self.recovery_metadata_by_mode = {}
         if recovery_checkpoint is not None:
             self.load_recovery(recovery_checkpoint)
 
-    def load_recovery(self, path):
+    def load_recovery(self, path, *, mode='recovered'):
         """Load a separate joint checkpoint while preserving all comparison modes."""
-        import copy
+        if (not mode or '.' in mode or mode in ('base', 'untrained', 'distilled', 'previous', 'combined')
+                or mode in self.recovery_variants):
+            raise ValueError('Recovery mode must be a new, nonreserved module name')
         meta = json.loads((path / 'complete.json').read_text())
         sig = meta['signature']
         expected = {int(k): v['sha256'] for k, v in self.previous_metadata.items()}
@@ -188,9 +197,13 @@ class FullTextInference(nn.Module):
         adapters = nn.ModuleDict({k: v.adapter for k, v in recovered.items()})
         state = torch.load(path / 'state.pt', map_location='cpu', weights_only=True)
         adapters.load_state_dict(state['model'], strict=True)
-        self.recovered = recovered.requires_grad_(False).eval()
-        self.recovered[str(self.layer)].register_forward_hook(self._attention_hook)
-        self.recovery_metadata = meta
+        recovered.requires_grad_(False).eval()
+        recovered[str(self.layer)].register_forward_hook(self._attention_hook)
+        self.recovery_variants[mode] = recovered
+        self.recovery_metadata_by_mode[mode] = meta
+        if mode == 'recovered':
+            self.recovered = recovered
+            self.recovery_metadata = meta
 
     def _read_checkpoint(self, path, layer):
         meta = json.loads((path / 'complete.json').read_text())
@@ -217,13 +230,12 @@ class FullTextInference(nn.Module):
         options = {'base': self.native_attention, 'untrained': self.untrained, 'distilled': self.distilled}
         if self.previous_native:
             options.update(previous=self.native_attention, combined=self.distilled)
-        if self.recovered:
-            options['recovered'] = self.recovered[str(self.layer)]
+        options.update({name: bank[str(self.layer)] for name, bank in self.recovery_variants.items()})
         if mode not in options or options[mode] is None:
             raise ValueError('Unavailable model mode')
         self.layers[self.layer].self_attn = options[mode]
         for index, native in self.previous_native.items():
-            self.layers[int(index)].self_attn = (self.recovered[index] if mode == 'recovered' else
+            self.layers[int(index)].self_attn = (self.recovery_variants[mode][index] if mode in self.recovery_variants else
                 self.previous_distilled[index] if mode in ('previous', 'combined') else native)
         self.mode = mode
 

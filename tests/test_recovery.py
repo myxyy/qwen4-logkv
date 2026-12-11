@@ -175,3 +175,15 @@ def test_recovery_trainer_stop_resume_and_inference(model, tmp_path, monkeypatch
     engine.set_mode('recovered')
     actual, _ = engine.forward_tokens(ids, logits_to_keep=0)
     torch.testing.assert_close(expected, actual, rtol=1e-5, atol=1e-6)
+    # A second named bank must coexist with the original recovery and its cache.
+    saved_state = engine.new_state()
+    engine.forward_tokens(ids[:, :2], state=saved_state)
+    engine.load_recovery(settings.paths['CHECKPOINT_DIR'] / 'straight/step-000000002', mode='comparison')
+    engine.set_mode('comparison')
+    torch.testing.assert_close(engine.forward_tokens(ids, logits_to_keep=0)[0], actual, rtol=0, atol=0)
+    with pytest.raises(ValueError, match='different model mode'):
+        engine.forward_tokens(ids[:, 2:], state=saved_state)
+    engine.set_mode('recovered')
+    torch.testing.assert_close(engine.forward_tokens(ids[:, 2:], state=saved_state)[0], actual[:, -1:], rtol=1e-4, atol=1e-5)
+    with pytest.raises(ValueError, match='new, nonreserved'):
+        engine.load_recovery(settings.paths['CHECKPOINT_DIR'] / 'straight/step-000000002', mode='comparison')

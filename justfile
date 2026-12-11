@@ -26,3 +26,7 @@ save-and-exit run_name='':
 
 tensorboard port='6006' host='0.0.0.0':
     ./scripts/uv.sh run --locked qwen4-logkv tensorboard --port "$1" --host "$2"
+
+# Compare the completed ten-QSA recovery runs; extra flags can select host/device/port.
+chat *args:
+    ./scripts/uv.sh run --locked python scripts/chat_server.py --run-name recovery-10qsa-all-64step-20261211-a --compare-run recovery-10qsa-last-64step-20261211-a "$@"

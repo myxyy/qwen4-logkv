@@ -81,6 +81,23 @@ def test_expert_cache_evicts_and_reuses():
     assert (cache.hits, cache.misses) == (1, 2)
 
 
+@pytest.mark.parametrize('mode', ['base', 'untrained'])
+@torch.inference_mode()
+def test_state_fork_isolates_native_deltanet_ple_and_logkv_updates(model, mode):
+    engine, _, _ = model
+    engine.set_mode(mode)
+    ids = torch.tensor([[2, 3, 5, 8, 9, 12, 4, 3, 2, 11, 7]])
+    state = engine.new_state()
+    engine.forward_tokens(ids[:, :5], state=state)
+    branch = state.fork()
+    branch_logits, _ = engine.forward_tokens(ids[:, 5:9], state=branch)
+    assert state.offset == 5 and branch.offset == 9
+    original_logits, _ = engine.forward_tokens(ids[:, 5:9], state=state)
+    torch.testing.assert_close(branch_logits, original_logits, rtol=0, atol=0)
+    full, _ = engine.forward_tokens(ids[:, :9])
+    torch.testing.assert_close(full, original_logits, rtol=1e-4, atol=1e-5)
+
+
 @torch.inference_mode()
 def test_two_checkpoints_composition_streaming_and_mode_reset(model, tmp_path):
     old_engine, native, head = model
