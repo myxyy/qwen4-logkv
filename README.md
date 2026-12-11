@@ -44,6 +44,12 @@ Reasoning effortの変更は「新しい会話」から。モデル変更はCtrl
 詳細・停止/リセット動作・検証結果は
 [WebUIの使い方](doc/chat-webui-20261211.md)を参照してください。
 
+[推論の性能調査](doc/inference-profile-20261211.md)では、expert重みの型変換・転送が
+主なボトルネックでした。`--expert-cache-gib 12`は短文生成で約1.5倍になりましたが、
+入力処理には改善がなく、VRAM割当は約8 GiB増えます。
+転送後にGPU側でFP32化する検証用の試作は、4 GiB cacheのまま生成約1.85倍を確認しました。
+通常の推論への適用はまだ行っていません。再現用は`scripts/profile_chat_inference.py`です。
+
 ## セットアップ
 
 ```bash
