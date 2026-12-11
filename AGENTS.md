@@ -15,6 +15,11 @@
   short full-model evaluation are complete; see doc/stage10-validation-20261211.md.
   Combined quality remains degraded (arithmetic/order errors and language mixing);
   long-context stability remains unverified.
+  The 64-step ten-QSA recovery A/B comparison completed; see doc/recovery-10qsa-ab-20261211.md.
+  Last-only recovery reduced heldout KL by 0.61%, all-layer recovery by 9.28%.
+  All-layer recovery worsened the fixed 3929-token prefix KL by 5.92%, despite improving
+  the separate long heldout bucket. Short arithmetic/order errors and language mixing remain.
+  Neither average KL reduction nor short EOS completion establishes recovered dialogue quality.
   Keep short smoke quality separate from long-context validation.
   The evaluator infers the target layer from the feature manifest; --previous-checkpoint
   adds earlier-only and combined trained-QSA comparisons with isolated cache states.
