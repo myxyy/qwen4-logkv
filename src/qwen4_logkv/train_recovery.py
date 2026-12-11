@@ -12,7 +12,7 @@ import numpy as np
 import torch
 
 from .full_inference import FullTextInference
-from .recovery import enable_recovery, forward_hidden, logit_kl
+from .recovery import enable_recovery, forward_hidden, logit_kl, resolve_trainable_layers
 from .settings import PROJECT_ROOT
 from .training_runtime import TrainingRun, restore_rng, _hash, _json
 
@@ -22,6 +22,8 @@ def parser():
     p.add_argument('--run-name', required=True)
     p.add_argument('--data', type=Path, required=True)
     p.add_argument('--checkpoint', type=Path, action='append', required=True)
+    p.add_argument('--trainable-layers', type=int, nargs='+',
+                   help='update only these converted layers; all checkpoints remain active (default: all)')
     p.add_argument('--device', default='cuda:0')
     p.add_argument('--expert-cache-gib', type=float, default=2)
     p.add_argument('--learning-rate', type=float, default=1e-6)
@@ -82,6 +84,7 @@ def train(settings, args):
     sources.sort(key=lambda s: s['layer'])
     if len({s['layer'] for s in sources}) != len(sources):
         raise ValueError('Duplicate checkpoint layers')
+    selected = resolve_trainable_layers([s['layer'] for s in sources], args.trainable_layers)
     signature = {'stage': 'joint-logit-kl-v1', 'model_id': settings.model_id,
         'revision': settings.model_revision, 'data_sha256': _hash(args.data / 'manifest.json'),
         'initial_checkpoints': sources, 'layers': [s['layer'] for s in sources],
@@ -89,6 +92,9 @@ def train(settings, args):
         'max_grad_norm': args.max_grad_norm, 'seed': args.seed, 'scheduler': 'constant',
         'weight_decay': 0., 'loss': 'full-vocabulary KL(teacher || student), T=1, sampled positions',
         'world_size': 1, 'trainable': 'converted Q/K/V/O only; native student routing'}
+    # Preserve signatures of earlier all-layer recovery runs for resume compatibility.
+    if selected != signature['layers']:
+        signature['trainable_layers'] = selected
     with TrainingRun(settings, args.run_name, signature=signature, resume=args.resume,
                      max_checkpoints=args.max_checkpoints) as run:
         _json(run.session_path / 'arguments.json', {**{k: str(v) if isinstance(v, Path) else v
@@ -106,7 +112,7 @@ def train(settings, args):
         engine = FullTextInference(settings.model_path, layer=sources[-1]['layer'],
             checkpoint=Path(sources[-1]['path']), previous_checkpoints=[Path(s['path']) for s in sources[:-1]],
             device=args.device, expert_cache_gib=args.expert_cache_gib, progress=emit)
-        adapters = enable_recovery(engine)
+        adapters = enable_recovery(engine, selected)
         mode = engine.mode
         parameters = [p for p in adapters.parameters() if p.requires_grad]
         optimizer = torch.optim.AdamW(parameters, lr=args.learning_rate, weight_decay=0., foreach=False)
@@ -125,6 +131,7 @@ def train(settings, args):
         target_index_path = target_dir / 'index.json'
         target_index = json.loads(target_index_path.read_text()) if target_index_path.exists() else {}
         emit({'event': 'ready', 'step': step, 'trainable_parameters': sum(p.numel() for p in parameters),
+              'converted_layers': signature['layers'], 'trainable_layers': selected,
               'train_examples': len(train_records), 'validation_examples': len(validation)})
         started = time.monotonic()
         last_evaluated = -1
@@ -203,6 +210,8 @@ def train(settings, args):
             norms = {}
             for layer, adapter in adapters.items():
                 grads = [p.grad for p in adapter.parameters() if p.requires_grad]
+                if not grads:
+                    continue
                 if any(g is None or not torch.isfinite(g).all() for g in grads):
                     raise ValueError(f'Missing or nonfinite gradient at layer {layer}')
                 norms[f'grad/layer_{layer}'] = sum(g.square().sum().item() for g in grads)**0.5

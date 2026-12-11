@@ -49,10 +49,20 @@ class RecoveryExperts(OffloadedExperts):
         return super().forward(hidden_states, top_k_index, top_k_weights)
 
 
-def enable_recovery(engine):
-    """Enable only converted Q/K/V/O; no changes to native teacher parameters."""
+def resolve_trainable_layers(converted_layers, trainable_layers=None):
+    available = sorted(converted_layers)
+    selected = available if trainable_layers is None else sorted(trainable_layers)
+    if not selected or len(set(selected)) != len(selected) or not set(selected) <= set(available):
+        raise ValueError('Trainable layers must be a nonempty, unique subset of converted layers')
+    return selected
+
+
+def enable_recovery(engine, trainable_layers=None):
+    """Keep all converted attention active, updating only selected Q/K/V/O."""
     if engine.distilled is None:
         raise ValueError('Recovery requires trained attention checkpoints')
+    selected = resolve_trainable_layers(
+        [engine.layer] + [int(k) for k in engine.previous_distilled], trainable_layers)
     for block in engine.layers:
         old = block.mlp.experts
         block.mlp.experts = RecoveryExperts(old.gate_up, old.down, old.act_fn,
@@ -60,9 +70,11 @@ def enable_recovery(engine):
     engine.requires_grad_(False)
     adapters = nn.ModuleDict({**{k: v.adapter for k, v in engine.previous_distilled.items()},
                               str(engine.layer): engine.distilled.adapter})
-    for adapter in adapters.values():
+    for layer in selected:
+        adapter = adapters[str(layer)]
         for name in ('q_proj', 'k_proj', 'v_proj', 'o_proj'):
             getattr(adapter, name).requires_grad_(True)
+    engine.recovery_trainable_layers = tuple(selected)
     engine.set_mode('combined' if engine.previous_native else 'distilled')
     return adapters
 
@@ -76,7 +88,8 @@ def forward_hidden(engine, ids, *, checkpoint_blocks=True):
     rope = engine.rotary(hidden, torch.arange(ids.shape[1], device=engine.device).view(1, 1, -1))
     mask = torch.arange(ids.shape[1] + 1, device=engine.device).unsqueeze(0)
     hidden = hidden.repeat(1, 1, engine.config.hc_count)
-    first = min([engine.layer] + [int(k) for k in engine.previous_distilled])
+    first = min(getattr(engine, 'recovery_trainable_layers',
+                        [engine.layer] + [int(k) for k in engine.previous_distilled]))
     for index, block in enumerate(engine.layers):
         def execute(value, block=block):
             return block(value, rope, attention_mask=mask, cache=None, ple_input_ids=ids)
