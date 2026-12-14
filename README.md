@@ -93,6 +93,11 @@ uv実行前に設定を読み、継承されたHF/uvパスより優先します�
 モデルの取得手順と検証結果は [初期検証記録](doc/setup-validation-20261207.md)、
 研究方針は [引き継ぎ書](doc/handoff-20261207.md) を参照してください。
 
+2026-12-14に全10層のQSA教師特徴、再開用のブロック境界状態、試験・計測用の中間状態を削除し、
+約3.13 TiBを解放しました。抽出記録のJSONは `logs/qsa-cleanup-20261214-01/metadata/` に
+元の `datasets/` と同じ階層で保存しています。元のSFT会話、補正用データ、チェックポイントは残っています。
+既存のチャットはそのまま使えます。過去の実験記録にある単層蒸留を再開するには教師特徴の再抽出が必要です。
+
 ## 訓練の停止・再開とTensorBoard
 
 単層のQ/K/V/Oをフルパラメータ更新する訓練CLIへ `TrainingRun` を接続しています。
@@ -178,11 +183,12 @@ layer 39単独の相対MSEは70.90%低下しましたが、9層→10層でKLは�
 ```bash
 CUDA_VISIBLE_DEVICES=0 ./scripts/uv.sh run --locked python scripts/validate_full_model.py \
   --checkpoint /mnt/raid0/qwen4-logkv/checkpoints/distill-qsa3-10k-20261207/step-000009498 \
-  --data /mnt/raid0/qwen4-logkv/datasets/qsa3-sft-10k-4096-20261207 \
-  --output /mnt/raid0/qwen4-logkv/logs/full-validation-NEW_NAME \
-  --local-validation
+  --data /mnt/raid0/qwen4-logkv/logs/qsa-cleanup-20261214-01/metadata/qsa3-sft-10k-4096-20261207 \
+  --output /mnt/raid0/qwen4-logkv/logs/full-validation-NEW_NAME
 ```
 
+この例では保存した `manifest.json` と元のSFT会話を使います。単層のMSEも測る場合は
+教師特徴を再抽出し、その出力先を `--data` に指定して `--local-validation` を追加します。
 新しい出力先を指定します。元モデル・未学習LogKV・蒸留済みLogKVの3条件で、
 同じ入力の最終logit、実際のtop-k routing、短い日本語応答を比較します。
 対象は最初のQSA（0始まりlayer 3）のみ。教師routingを強制しません。
