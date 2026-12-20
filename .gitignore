@@ -9,21 +9,42 @@ wheels/
 # Virtual environments
 .venv
 
-# Local configuration; keep only the shareable template.
+# Local configuration and credentials
 .env
 .env.*
-!.env.example
+*.env
+!/.env.example
+.envrc
+.netrc
+.pypirc
+.git-credentials
+.secrets/
+secrets/
+credentials.json
+secrets.json
+*.pem
+*.key
+*.p12
+*.pfx
+id_rsa
+id_ed25519
+.vscode/
+.idea/
 control.cmd
 
-# Model/data artifacts belong on the RAID volume.
-data/
-models/
-checkpoints/
-experiments/
-logs/
+# RAID artifacts and local links to storage directories
+data
+models
+datasets
+checkpoints
+experiments
+logs
+/cache
+/tmp
 .cache/
 *.safetensors
 *.bin
+*.gguf
 *.pt
 *.pth
 *.ckpt
@@ -32,6 +53,14 @@ logs/
 *.parquet
 *.arrow
 *.mmap
+
+# Training traces, chat transcripts and dataset exports
+*.log
+*.log.*
+*.jsonl
+!/examples/multiturn-smoke.jsonl
+conversation.md
+*-trace.json
 events.out.tfevents.*
 
 .pytest_cache/
